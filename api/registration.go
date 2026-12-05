@@ -32,8 +32,8 @@ var (
 func Registration(c *gin.Context) {
 	var newUser models.RegisterRequest
 	if err := c.ShouldBindJSON(&newUser); err == nil {
-		if !newUser.CheckValues() {
-			httputil.NewError(c, http.StatusBadRequest, errors.New("bad_form"))
+		if code := newUser.CheckValues(); code != "" {
+			httputil.NewError(c, http.StatusBadRequest, errors.New(code))
 			return
 		}
 

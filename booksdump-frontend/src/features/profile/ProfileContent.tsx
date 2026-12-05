@@ -18,6 +18,7 @@ import { Expandable } from '@/shared/ui/expandable';
 import { Input } from '@/shared/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import FadingTabPanel from '@/shared/components/FadingTabPanel';
+import { passwordTooShort } from '@/shared/lib/passwordPolicy';
 import { cn } from '@/shared/lib/utils';
 
 import { useProfileForm } from '@/features/profile/useProfileForm';
@@ -114,8 +115,13 @@ const Field: React.FC<{
     disabled?: boolean;
     /** What a password manager should make of this field. */
     autoComplete?: string;
+    /**
+     * One short muted line under the input, tied to it for screen readers —
+     * the same one the auth screens show under a new password.
+     */
+    hint?: string;
     onChange: (value: string) => void;
-}> = ({ label, id, type = 'text', value, placeholder, disabled, autoComplete, onChange }) => (
+}> = ({ label, id, type = 'text', value, placeholder, disabled, autoComplete, hint, onChange }) => (
     <div className="min-w-0 flex-1">
         {label && (
             <label htmlFor={id} className="mb-1 block text-xs text-muted-foreground">
@@ -129,8 +135,14 @@ const Field: React.FC<{
             placeholder={placeholder}
             disabled={disabled}
             autoComplete={autoComplete}
+            aria-describedby={hint ? `${id}-hint` : undefined}
             onChange={(event) => onChange(event.target.value)}
         />
+        {hint && (
+            <p id={`${id}-hint`} className="mt-1 text-xs text-muted-foreground">
+                {hint}
+            </p>
+        )}
     </div>
 );
 
@@ -192,6 +204,11 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
         resetFields();
         onClose();
     };
+
+    // An empty new password is "no change", so the Save is held only while a
+    // password is being typed that the server would refuse as too short.
+    const newPasswordTooShort =
+        showPasswordFields && newPassword !== '' && passwordTooShort(newPassword);
 
     return (
         <div className="flex flex-col">
@@ -320,6 +337,7 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
                                     autoComplete="new-password"
                                     value={newPassword}
                                     onChange={setNewPassword}
+                                    hint={t('passwordMinimum')}
                                 />
                                 <p className="text-xs text-muted-foreground">
                                     {t('passwordSavedWithProfile')}
@@ -497,7 +515,11 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
                     connected and disconnected on its own buttons, at once, the
                     Kindle settings likewise, and the OPDS section is
                     instructions. */}
-                {tab !== 'connections' && <Button onClick={handleSave}>{t('save')}</Button>}
+                {tab !== 'connections' && (
+                    <Button onClick={handleSave} disabled={newPasswordTooShort}>
+                        {t('save')}
+                    </Button>
+                )}
             </div>
         </div>
     );

@@ -34,6 +34,11 @@ type AuthFieldProps = {
     autoComplete: string;
     type?: string;
     name?: string;
+    /**
+     * One short muted line under the input — the password minimum, say —
+     * tied to the field for screen readers.
+     */
+    hint?: string;
 };
 
 export const AuthField: React.FC<AuthFieldProps> = ({
@@ -45,6 +50,7 @@ export const AuthField: React.FC<AuthFieldProps> = ({
     autoComplete,
     type = 'text',
     name,
+    hint,
 }) => (
     <div className="flex flex-col gap-1.5">
         <label htmlFor={id} className="text-xs text-muted-foreground">
@@ -62,9 +68,17 @@ export const AuthField: React.FC<AuthFieldProps> = ({
                 autoComplete={autoComplete}
                 value={value}
                 onChange={(event) => onChange(event.target.value)}
+                aria-describedby={hint ? `${id}-hint` : undefined}
                 className="pl-9"
             />
         </div>
+        {/* The label's own typography: a second style for one short line
+            would be a choice nobody made. */}
+        {hint && (
+            <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+                {hint}
+            </p>
+        )}
     </div>
 );
 

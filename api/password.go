@@ -16,6 +16,12 @@ import (
 	"github.com/spf13/viper"
 )
 
+// Seams for tests: the user table the reset link reads and writes.
+var (
+	userObject = database.UserObject
+	actionUser = database.ActionUser
+)
+
 type changeAnswer struct {
 	Message string `json:"message"`
 }
@@ -134,15 +140,15 @@ func ChangeUserState(c *gin.Context) {
 			return
 		}
 
-		dbUser, err := database.UserObject(username)
+		dbUser, err := userObject(username)
 		if err != nil {
 			httputil.NewError(c, http.StatusBadRequest, errors.New("invalid_user"))
 			return
 		}
 
 		// Check password length
-		if len(token.Password) > 0 && len(token.Password) < 8 {
-			httputil.NewError(c, http.StatusBadRequest, errors.New("bad_password"))
+		if token.Password != "" && models.PasswordTooShort(token.Password) {
+			httputil.NewError(c, http.StatusBadRequest, errors.New(models.CodeBadPassword))
 			return
 		}
 
@@ -151,7 +157,7 @@ func ChangeUserState(c *gin.Context) {
 		dbUser.Active = true
 
 		// Update user in database
-		updatedUser, err := database.ActionUser(models.AdminCommandToUser{
+		updatedUser, err := actionUser(models.AdminCommandToUser{
 			Action: "update",
 			User:   dbUser,
 		})

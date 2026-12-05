@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import * as authApi from '@/api/auth';
+import { isApiError } from '@/api/errors';
 
 /*
  * Only notify stays wrapped: it is named in a dependency list below.
@@ -59,8 +60,18 @@ export const useProfileForm = (open: boolean) => {
             setOldPassword('');
             setNewPassword('');
             return true;
-        } catch {
-            notify('profileSaveError', false);
+        } catch (error) {
+            // A password the server refuses as too short is a reason, not a
+            // mystery: say the password, not the generic save error.
+            const body = isApiError(error)
+                ? (error.body as { error?: string; message?: string } | undefined)
+                : undefined;
+            notify(
+                (body?.message ?? body?.error) === 'bad_password'
+                    ? 'badPassword'
+                    : 'profileSaveError',
+                false,
+            );
         }
         return false;
     };

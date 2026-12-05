@@ -20,6 +20,12 @@ import (
 	"github.com/spf13/viper"
 )
 
+// Seams for tests: the rows change-me reads and writes.
+var (
+	updateUserProfile = database.UpdateUserProfile
+	haveFavs          = database.HaveFavs
+)
+
 // DropAllSessions method for dropping all sessions from Redis
 // Auth godoc
 // @Summary Drop all sessions from Redis
@@ -419,9 +425,9 @@ func ChangeUser(c *gin.Context) {
 		}
 
 		u := models.LoginRequest{Login: username, Password: userNewData.Password}
-		result, tempUser, err := database.CheckUser(u)
+		result, tempUser, checkErr := checkUserCredentials(u)
 
-		if err != nil || !result {
+		if checkErr != nil || !result {
 			httputil.NewError(c, http.StatusForbidden, errors.New("auth_error"))
 			return
 		}
@@ -429,8 +435,8 @@ func ChangeUser(c *gin.Context) {
 		dbUser = tempUser
 
 		// Validate new password
-		if len(userNewData.NewPassword) < 8 {
-			httputil.NewError(c, http.StatusBadRequest, errors.New("bad_password"))
+		if models.PasswordTooShort(userNewData.NewPassword) {
+			httputil.NewError(c, http.StatusBadRequest, errors.New(models.CodeBadPassword))
 			return
 		}
 		if userNewData.NewPassword == userNewData.Password {
@@ -468,13 +474,13 @@ func ChangeUser(c *gin.Context) {
 	}
 
 	// Use secure function to update user profile
-	updatedUser, err := database.UpdateUserProfile(dbUser.ID, userNewData)
+	updatedUser, err := updateUserProfile(dbUser.ID, userNewData)
 	if err != nil {
 		httputil.NewError(c, http.StatusInternalServerError, err)
 		return
 	}
 
-	if hf, err := database.HaveFavs(updatedUser.ID); err != nil {
+	if hf, err := haveFavs(updatedUser.ID); err != nil {
 		httputil.NewError(c, http.StatusBadRequest, err)
 		return
 	} else {

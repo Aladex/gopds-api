@@ -5,7 +5,9 @@ package models
 
 import (
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type LinkToken struct {
@@ -103,11 +105,13 @@ type LoginRequest struct {
 	Password string `form:"password" json:"password" binding:"required"`
 }
 
-// RegisterRequest struct for register request
+// RegisterRequest struct for register request. Only the invite is required
+// at binding: an empty or missing username, email or password is that
+// field's own answer from CheckValues, not a malformed request.
 type RegisterRequest struct {
-	Login    string `form:"username" json:"username" binding:"required"`
-	Password string `form:"password" json:"password" binding:"required"`
-	Email    string `form:"email" json:"email" binding:"required"`
+	Login    string `form:"username" json:"username"`
+	Password string `form:"password" json:"password"`
+	Email    string `form:"email" json:"email"`
 	Invite   string `form:"invite" json:"invite" binding:"required"`
 }
 
@@ -119,22 +123,54 @@ type Invite struct {
 	BeforeDate time.Time `pg:"before_date" json:"before_date" form:"before_date" time_format:"2006-01-02T15:04:05.000Z07:00"`
 }
 
-// CheckValues check values for register request
-func (r RegisterRequest) CheckValues() bool {
-	emailRegex := regexp.MustCompile("^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+" +
+var (
+	emailRegex = regexp.MustCompile("^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+" +
 		"@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9]" +
 		"(?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$")
+	// loginRegex admits Latin letters, digits, dot, underscore and hyphen.
+	// The dot is on purpose: prod accounts already have one.
+	loginRegex = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+)
+
+// The codes a registration answer carries when a field fails, in the order
+// the fields are checked. bad_password is the code the password change
+// endpoints answer for the same rule.
+const (
+	CodeBadUsername = "bad_username"
+	CodeBadEmail    = "bad_email"
+	CodeBadPassword = "bad_password"
+)
+
+// MinPasswordLength is the smallest number of characters a password may
+// have, wherever a new one is set.
+const MinPasswordLength = 8
+
+// PasswordTooShort reports whether the password has fewer characters than
+// MinPasswordLength. Characters, not bytes: two bytes are one Cyrillic
+// letter, not two of the eight.
+func PasswordTooShort(password string) bool {
+	return utf8.RuneCountInString(password) < MinPasswordLength
+}
+
+// CheckValues trims what a person cannot see around the login and the
+// address — never around the password, whose spaces are characters someone
+// chose — and reports the first field that fails, as the code the answer
+// carries; "" is a valid request. The login is checked first, then the
+// address, then the password. A login of spaces only trims to the empty
+// string, which the regex rejects the same way.
+func (r *RegisterRequest) CheckValues() string {
+	r.Login = strings.TrimSpace(r.Login)
+	r.Email = strings.TrimSpace(r.Email)
+	if !loginRegex.MatchString(r.Login) {
+		return CodeBadUsername
+	}
 	if !emailRegex.MatchString(r.Email) {
-		return false
+		return CodeBadEmail
 	}
-	loginMatch, err := regexp.Match("^[a-zA-Z0-9-_]+$", []byte(r.Login))
-	if err != nil {
-		return loginMatch
+	if PasswordTooShort(r.Password) {
+		return CodeBadPassword
 	}
-	if len(r.Password) < 8 {
-		return false
-	}
-	return true
+	return ""
 }
 
 // UserFilters params for user filters

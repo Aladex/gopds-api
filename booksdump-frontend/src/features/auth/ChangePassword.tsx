@@ -7,6 +7,7 @@ import { Lock } from 'lucide-react';
 
 import * as authApi from '@/api/auth';
 import { isApiError } from '@/api/errors';
+import { passwordTooShort } from '@/shared/lib/passwordPolicy';
 import CenteredBox from '@/features/auth/CenteredBox';
 import { AuthField, AuthForm, BackToLogin } from '@/features/auth/AuthForm';
 
@@ -53,6 +54,8 @@ const ChangePassword: React.FC = () => {
                 return;
             }
             const errorMessages: Record<string, string> = {
+                bad_password: t('badPassword'),
+                // The older server answers one code for every field.
                 bad_form: t('badForm'),
                 invalid_user: t('invalidUser'),
                 'CSRF token invalid': t('csrfTokenInvalid'),
@@ -91,7 +94,7 @@ const ChangePassword: React.FC = () => {
                 error={changeError}
                 onSubmit={handleChangePassword}
                 submitLabel={t('changePasswordButton')}
-                submitDisabled={!newPassword || isChanging}
+                submitDisabled={passwordTooShort(newPassword) || isChanging}
                 busy={isChanging}
                 secondaryAction={<BackToLogin />}
             >
@@ -108,6 +111,7 @@ const ChangePassword: React.FC = () => {
                     autoComplete="new-password"
                     value={newPassword}
                     onChange={setNewPassword}
+                    hint={t('passwordMinimum')}
                 />
             </AuthForm>
         </CenteredBox>
