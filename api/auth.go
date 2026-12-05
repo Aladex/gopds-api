@@ -82,7 +82,7 @@ func DropAllSessions(c *gin.Context) {
 // @Param  body body models.LoginRequest true "Login Data"
 // @Success 200 {object} models.LoggedInUser
 // @Failure 400 {object} httputil.HTTPError
-// @Failure 403 {object} httputil.HTTPError
+// @Failure 403 {object} inactiveAccountError "Wrong credentials, or the right password on an unconfirmed account (message \"user not active\" with the masked email)"
 // @Failure 500 {object} httputil.HTTPError
 // @Router /api/login [post]
 func AuthCheck(c *gin.Context) {
@@ -92,21 +92,20 @@ func AuthCheck(c *gin.Context) {
 		return
 	}
 
-	res, dbUser, err := database.CheckUser(user)
-	if err != nil || !dbUser.Active {
-		status := http.StatusForbidden
-		var errMsg error
-		if err != nil {
-			errMsg = errors.New("bad_credentials")
-		} else {
-			errMsg = errors.New("user not active")
-		}
-		httputil.NewError(c, status, errMsg)
+	// The password first. An unconfirmed account with a wrong password gets
+	// exactly what any account with a wrong password gets; only its owner,
+	// who typed the right one, learns that it is waiting for confirmation and
+	// where the link was sent.
+	res, dbUser, err := checkUserCredentials(user)
+	if credentialsRefused(c, res, err) {
 		return
 	}
-
-	if !res {
-		httputil.NewError(c, http.StatusForbidden, errors.New("bad password"))
+	if !dbUser.Active {
+		c.JSON(http.StatusForbidden, inactiveAccountError{
+			Code:    http.StatusForbidden,
+			Message: "user not active",
+			Email:   maskEmail(dbUser.Email),
+		})
 		return
 	}
 

@@ -34,6 +34,9 @@ func SetupBookRoutes(r *gin.RouterGroup, search *SearchHandler) {
 // SetupAuthRoutes sets up routes for authentication (public routes)
 func SetupAuthRoutes(r *gin.RouterGroup) {
 	r.POST("/login", middlewares.LoginRateLimitMiddleware(), AuthCheck)
+	// Same limiter and counters as login: the password check here is as good
+	// a guessing target as login's.
+	r.POST("/activation/resend", middlewares.LoginRateLimitMiddleware(), ResendActivation)
 	r.POST("/register", Registration)
 	r.GET("/csrf-token", GetCSRFToken)
 	r.GET("/init", InitSession)

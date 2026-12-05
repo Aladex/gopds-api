@@ -8,7 +8,10 @@ import { ApiError } from '@/api/errors';
 
 // t must keep a stable identity across renders: a mock that returns a fresh
 // function every call spins any component with an effect keyed on t.
-const translate = (key: string) => key;
+// Interpolated values are kept visible so a test can see which address a
+// message names.
+const translate = (key: string, options?: { email?: string }) =>
+    options?.email !== undefined ? `${key} ${options.email}` : key;
 // i18n as well as t: the verse behind this screen picks its language
 // from it, so a stub with only a translator leaves it undefined.
 const translation = { t: translate, i18n: { language: 'ru' } };
@@ -24,8 +27,9 @@ vi.mock('react-router', async () => {
     return { ...actual, useNavigate: () => navigate };
 });
 
-vi.mock('@/api/auth', () => ({ register: vi.fn() }));
+vi.mock('@/api/auth', () => ({ register: vi.fn(), resendActivation: vi.fn() }));
 const register = vi.mocked(authApi.register);
+const resendActivation = vi.mocked(authApi.resendActivation);
 
 function renderRegistration() {
     return render(
@@ -45,6 +49,7 @@ async function fillForm() {
 beforeEach(() => {
     vi.clearAllMocks();
     register.mockResolvedValue(undefined);
+    resendActivation.mockResolvedValue({ message: 'activation_sent', email: 'r***@example.com' });
 });
 
 describe('Registration form wiring', () => {
@@ -102,8 +107,22 @@ describe('Registration outcomes', () => {
 
         await userEvent.click(screen.getByRole('button', { name: 'registerButton' }));
 
-        expect(await screen.findByText('registrationSuccess')).toBeInTheDocument();
+        expect(
+            await screen.findByText('registrationSentTo reader@example.com'),
+        ).toBeInTheDocument();
         expect(container.querySelector('form')).toBeNull();
+    });
+
+    it('offers to send the link again with the credentials just registered', async () => {
+        renderRegistration();
+        await fillForm();
+        await userEvent.click(screen.getByRole('button', { name: 'registerButton' }));
+
+        expect(await screen.findByText('activationNotArrived')).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'activationResend' }));
+
+        expect(resendActivation).toHaveBeenCalledWith({ username: 'reader', password: 'secret' });
+        expect(await screen.findByRole('status')).toHaveTextContent('activationResent');
     });
 
     it.each([

@@ -2,18 +2,19 @@ package api
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"gopds-api/database"
-	"gopds-api/email"
 	"gopds-api/httputil"
-	"gopds-api/logging"
 	"gopds-api/models"
-	"gopds-api/sessions"
 
 	"github.com/gin-gonic/gin"
-	"github.com/spf13/viper"
+)
+
+// Seams for tests: the invite and user tables.
+var (
+	checkInvite = database.CheckInvite
+	createUser  = database.CreateUser
 )
 
 // Registration creates a new user
@@ -36,36 +37,20 @@ func Registration(c *gin.Context) {
 			return
 		}
 
-		_, err := database.CheckInvite(newUser.Invite)
+		_, err := checkInvite(newUser.Invite)
 		if err != nil {
 			httputil.NewError(c, http.StatusBadRequest, errors.New("bad_invite"))
 			return
 		}
 
-		err = database.CreateUser(newUser)
+		err = createUser(newUser)
 		if err != nil {
 			httputil.NewError(c, http.StatusConflict, errors.New("user_exists"))
 			return
 		}
 
-		token := sessions.GenerateTokenPassword(newUser.Login)
-
-		registrationMessage := email.SendType{
-			// The wording comes from the configured language; only
-			// the address and the link are this request's to know.
-			URL: fmt.Sprintf("%s/activate/%s",
-				viper.GetString("project_url"),
-				token,
-			),
-			Email: newUser.Email,
-		}
-
-		go func() {
-			err := email.SendActivationEmail(registrationMessage)
-			if err != nil {
-				logging.Error(err)
-			}
-		}()
+		recordRegistrationEmail(newUser.Login)
+		sendActivationLink(newUser.Login, newUser.Email)
 
 		c.JSON(201, "user_created")
 		return

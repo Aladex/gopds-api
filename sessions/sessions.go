@@ -108,11 +108,32 @@ func GetThemeForToken(ctx context.Context, token string) (string, error) {
 	return theme, nil
 }
 
+// The two lifetimes of the one-per-login token. A reset link is short-lived
+// because it changes a password; an activation link lives a day so that a
+// person who registers in the evening can still use it in the morning.
+const (
+	passwordTokenTTL   = 90 * time.Minute
+	activationTokenTTL = 24 * time.Hour
+)
+
 // GenerateTokenPassword generates a temporary token for password change.
 func GenerateTokenPassword(user string) string {
-	passwordToken := uuid.New().String()
-	rdbToken.Set(user, passwordToken, 90*time.Minute)
-	return passwordToken
+	return generateToken(user, passwordTokenTTL)
+}
+
+// GenerateActivationToken generates the token for an activation link. It
+// shares the store with the reset token, so a newer token of either kind
+// replaces the older one.
+func GenerateActivationToken(user string) string {
+	return generateToken(user, activationTokenTTL)
+}
+
+func generateToken(user string, ttl time.Duration) string {
+	token := uuid.New().String()
+	if err := rdbToken.Set(user, token, ttl).Err(); err != nil {
+		logging.Error(err)
+	}
+	return token
 }
 
 // CheckTokenPassword checks if a temporary token exists for a user.

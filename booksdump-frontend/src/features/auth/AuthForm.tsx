@@ -97,6 +97,8 @@ type AuthFormProps = React.PropsWithChildren<{
     subtitle?: string;
     /** Empty when there is nothing to report; the alert announces itself. */
     error?: string;
+    /** What the reader can do about the error, shown right under it. */
+    errorAction?: React.ReactNode;
     onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
     submitLabel: string;
     submitDisabled?: boolean;
@@ -109,6 +111,7 @@ export const AuthForm: React.FC<AuthFormProps> = ({
     title,
     subtitle,
     error,
+    errorAction,
     onSubmit,
     submitLabel,
     submitDisabled,
@@ -138,6 +141,7 @@ export const AuthForm: React.FC<AuthFormProps> = ({
                     {error}
                 </p>
             )}
+            {error && errorAction}
 
             <Button type="submit" className="w-full" disabled={submitDisabled}>
                 {busy && <BouncingDots />}

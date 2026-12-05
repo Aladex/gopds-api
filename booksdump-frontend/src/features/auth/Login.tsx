@@ -9,6 +9,7 @@ import * as authApi from '@/api/auth';
 import { isApiError } from '@/api/errors';
 import CenteredBox from '@/features/auth/CenteredBox';
 import { AuthField, AuthForm } from '@/features/auth/AuthForm';
+import ActivationResend from '@/features/auth/ActivationResend';
 import { loginErrorKey, pickTagline, replaceExclamations } from '@/features/auth/leprosorium';
 
 const Login: React.FC = () => {
@@ -18,6 +19,9 @@ const Login: React.FC = () => {
     const { setUser, isAuthenticated, isLoaded } = useAuth();
     const navigate = useNavigate();
     const [loginError, setLoginError] = useState('');
+    // Set when the right password met an unconfirmed account: the error line
+    // then offers to send the link again, for exactly these credentials.
+    const [unconfirmed, setUnconfirmed] = useState(false);
     // One tagline per visit. The draw is kept rather than the line, so
     // switching the interface language mid-visit gives the same line in the
     // other language instead of a new one.
@@ -46,6 +50,7 @@ const Login: React.FC = () => {
         }
 
         setLoginError('');
+        setUnconfirmed(false);
 
         try {
             const userData = await authApi.login({ username, password });
@@ -63,11 +68,30 @@ const Login: React.FC = () => {
             navigate('/books/page/1');
         } catch (error) {
             if (isApiError(error) && error.status === 403) {
-                const message = (error.body as { message?: string } | undefined)?.message;
-                setLoginError(t(loginErrorKey(message)));
+                const body = error.body as { message?: string; email?: string } | undefined;
+                if (body?.message === 'user not active') {
+                    setUnconfirmed(true);
+                    setLoginError(
+                        body.email
+                            ? t('emailNotConfirmed', { email: body.email })
+                            : t('emailNotConfirmedNoAddress'),
+                    );
+                    return;
+                }
+                setLoginError(t(loginErrorKey(body?.message)));
                 return;
             }
             console.error('Error logging in:', error);
+        }
+    };
+
+    // The notice is about the credentials it was given; once either field
+    // changes it no longer is, so it goes.
+    const editCredentials = (apply: () => void) => {
+        apply();
+        if (unconfirmed) {
+            setUnconfirmed(false);
+            setLoginError('');
         }
     };
 
@@ -77,6 +101,9 @@ const Login: React.FC = () => {
                 title={t('welcomeBack')}
                 subtitle={pickTagline(i18n.language, () => draw)}
                 error={loginError}
+                errorAction={
+                    unconfirmed && <ActivationResend username={username} password={password} />
+                }
                 onSubmit={handleLogin}
                 submitLabel={t('loginButton')}
                 secondaryAction={
@@ -113,7 +140,9 @@ const Login: React.FC = () => {
                     autoComplete="username"
                     value={username}
                     // The blog's parser, applied as the reader types.
-                    onChange={(value) => setUsername(replaceExclamations(value))}
+                    onChange={(value) =>
+                        editCredentials(() => setUsername(replaceExclamations(value)))
+                    }
                 />
                 <AuthField
                     id="login-password"
@@ -123,7 +152,7 @@ const Login: React.FC = () => {
                     type="password"
                     autoComplete="current-password"
                     value={password}
-                    onChange={setPassword}
+                    onChange={(value) => editCredentials(() => setPassword(value))}
                 />
             </AuthForm>
         </CenteredBox>

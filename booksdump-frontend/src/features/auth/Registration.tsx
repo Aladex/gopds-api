@@ -6,6 +6,7 @@ import * as authApi from '@/api/auth';
 import { isApiError } from '@/api/errors';
 import CenteredBox from '@/features/auth/CenteredBox';
 import { AuthField, AuthForm, BackToLogin } from '@/features/auth/AuthForm';
+import ActivationResend from '@/features/auth/ActivationResend';
 
 const Registration: React.FC = () => {
     const [username, setUsername] = useState('');
@@ -46,12 +47,20 @@ const Registration: React.FC = () => {
     };
 
     // Nothing is left to fill in once the mail is out, so the form goes rather
-    // than sitting there inviting a second account.
+    // than sitting there inviting a second account. The credentials stay in
+    // state: they are what proves the mailbox is theirs if the link has to be
+    // sent again.
     if (isRegistered) {
         return (
             <CenteredBox>
                 <div className="flex flex-col gap-4">
-                    <p className="text-center">{t('registrationSuccess')}</p>
+                    <p className="text-center">{t('registrationSentTo', { email })}</p>
+                    <ActivationResend
+                        username={username}
+                        password={password}
+                        prompt={t('activationNotArrived')}
+                        centered
+                    />
                     <div className="flex items-center">
                         <BackToLogin />
                     </div>

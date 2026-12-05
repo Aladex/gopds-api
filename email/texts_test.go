@@ -197,3 +197,20 @@ func TestTheResetSaysHowLongTheLinkLasts(t *testing.T) {
 		})
 	}
 }
+
+// The activation link lives a day; the email says so the way the reset says
+// its 90 minutes.
+func TestTheActivationSaysHowLongTheLinkLasts(t *testing.T) {
+	for lang, want := range map[string]string{
+		"en": "The link is good for 24 hours.",
+		"ru": "Ссылка действует 24 часа.",
+	} {
+		t.Run(lang, func(t *testing.T) {
+			setConfig(t, map[string]string{"email.language": lang})
+
+			if got := resolve(kindRegistration); !strings.Contains(got.Message, want) {
+				t.Errorf("the message does not say when the link expires: %q", got.Message)
+			}
+		})
+	}
+}

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/shared/ui/alert';
+import { Button } from '@/shared/ui/button';
 import { BouncingDots } from '@/shared/ui/bouncing-dots';
 import * as authApi from '@/api/auth';
 import { isApiError } from '@/api/errors';
@@ -12,12 +13,12 @@ import CenteredBox from '@/features/auth/CenteredBox';
 const REDIRECT_DELAY_MS = 5000;
 const PROGRESS_TICK_MS = 100;
 
-type ActivationState = 'activating' | 'activated' | 'failed';
+type ActivationState = 'activating' | 'activated' | 'expired' | 'failed';
 
 /**
  * Activation is what the link in the registration mail lands on. There is no
  * form here — the token in the URL is the whole submission — so the screen is
- * three states and the route each one leads to.
+ * four states and the route each one leads to.
  */
 const Activation: React.FC = () => {
     const navigate = useNavigate();
@@ -38,16 +39,13 @@ const Activation: React.FC = () => {
                     setState('activated');
                 }
             } catch (error) {
-                // A missing or spent token is the expected failure, and the
-                // not-found page is the honest answer to a dead link. Anything
-                // else — the network, a broken backend — is not the link's
-                // fault and must not be reported as one.
-                if (isApiError(error) && error.isNotFound) {
-                    navigate('/404');
-                    return;
-                }
+                // A missing, spent or expired token is the expected failure.
+                // The way out of it is the sign-in screen, which offers a new
+                // email, so the dead link says that instead of a bare 404.
+                // Anything else (the network, a broken backend) is not the
+                // link's fault and must not be reported as one.
                 if (!abandoned) {
-                    setState('failed');
+                    setState(isApiError(error) && error.isNotFound ? 'expired' : 'failed');
                 }
             }
         };
@@ -104,6 +102,15 @@ const Activation: React.FC = () => {
                                 style={{ width: `${progress}%` }}
                             />
                         </div>
+                    </div>
+                )}
+
+                {state === 'expired' && (
+                    <div className="flex flex-col items-center gap-3 text-center">
+                        <p>{t('activationLinkExpired')}</p>
+                        <Button asChild variant="outline" size="sm">
+                            <Link to="/login">{t('activationGoToLogin')}</Link>
+                        </Button>
                     </div>
                 )}
 

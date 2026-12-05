@@ -72,7 +72,7 @@ func builtin(lang, kind, product string) texts {
 			return texts{
 				Subject:      heading,
 				Title:        heading,
-				Message:      "Нажмите кнопку, чтобы подтвердить адрес и войти.",
+				Message:      "Нажмите кнопку, чтобы подтвердить адрес и войти. Ссылка действует 24 часа.",
 				Button:       "Активировать",
 				Thanks:       fmt.Sprintf("С уважением, команда %s", product),
 				LinkFallback: linkFallbackRU,
@@ -99,7 +99,7 @@ func builtin(lang, kind, product string) texts {
 		return texts{
 			Subject:      heading,
 			Title:        heading,
-			Message:      "Press the button to confirm your address and sign in.",
+			Message:      "Press the button to confirm your address and sign in. The link is good for 24 hours.",
 			Button:       "Activate",
 			Thanks:       fmt.Sprintf("Best regards, the %s team", product),
 			LinkFallback: linkFallbackEN,

@@ -72,6 +72,25 @@ export const dropSessions = () => http.get<void>('/drop-sessions');
 
 export const register = (payload: RegisterRequest) => http.post<unknown>('/register', payload);
 
+/**
+ * ActivationSent is the answer to a resend that went out: the address it went
+ * to, masked the way the login answer masks it (a***@gmail.com).
+ */
+export interface ActivationSent {
+    message: 'activation_sent';
+    email: string;
+}
+
+/**
+ * resendActivation mails a fresh activation link to an unconfirmed account.
+ * It takes the same credentials as login: the password proves the mailbox is
+ * the caller's own. Refusals arrive as an ApiError: 403 for wrong credentials,
+ * 409 `already_active`, 429 with `limit` ("minute" or "day") and `retry_after`
+ * seconds.
+ */
+export const resendActivation = (credentials: LoginRequest) =>
+    http.post<ActivationSent>('/activation/resend', credentials);
+
 /** activate confirms a registration or password-reset token. */
 export const activate = (token: string) => http.post<unknown>('/token', { token });
 

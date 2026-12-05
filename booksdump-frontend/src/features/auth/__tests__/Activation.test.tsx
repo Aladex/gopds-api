@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
 import Activation from '@/features/auth/Activation';
@@ -79,11 +79,18 @@ describe('Activation', () => {
         expect(navigate).toHaveBeenCalledWith('/login');
     });
 
-    it('sends a spent or unknown token to the not-found page', async () => {
+    it('says a spent or expired link is dead and points to the sign-in screen', async () => {
         changePassword.mockRejectedValue(new ApiError('gone', 404));
         renderScreen();
 
-        await waitFor(() => expect(navigate).toHaveBeenCalledWith('/404'));
+        // Sign-in is where a new email can be had, so that is where the
+        // reader goes, not the not-found page.
+        expect(await screen.findByText('activationLinkExpired')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'activationGoToLogin' })).toHaveAttribute(
+            'href',
+            '/login',
+        );
+        expect(navigate).not.toHaveBeenCalled();
     });
 
     it('reports a failure that is not a dead token instead of blaming the link', async () => {
