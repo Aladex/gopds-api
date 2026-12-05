@@ -54,18 +54,27 @@ const (
 	reasonBacklinkRef  = "link back to the reference"
 	reasonBacklinkText = "backlink text"
 	reasonUnreferenced = "text outside any referenced note"
+	// reasonImageOutsideNotes is why an image of a notes document that no
+	// note holds is dropped.
+	reasonImageOutsideNotes = "image outside any referenced note"
 )
 
 // note is one note: its extent in the document at path, and the label of
-// its first reference.
+// its first reference. inline marks a note read from an inline anchor up
+// to the next target or heading; guesses are its references that were
+// guesses, each reported.
 type note struct {
 	id, label, path string
 	nodes           []*html.Node
+	inline          bool
+	guesses         []noteRef
 }
 
-// noteRef is a link found to point at a note.
+// noteRef is a link found to point at a note, in the document at from;
+// guessed marks a bare superscript label taken as a reference.
 type noteRef struct {
-	key, label string
+	key, label, from string
+	guessed          bool
 }
 
 // unresolvedRef is a link that looks like a note reference but has no
@@ -149,26 +158,14 @@ func collectNotes(docs map[string]*html.Node, spine []spineItem, landmarks map[s
 		typed[p] = isNotesTyped(docs[p])
 		ix.notesPlaces[p] = typed[p]
 	}
-	for _, kind := range notesLandmarks {
-		for _, p := range landmarks[kind] {
-			ix.notesPlaces[p] = true
-		}
-	}
-	for _, it := range spine {
-		if !it.Linear {
-			ix.notesPlaces[it.Path] = true
-		}
-	}
-	for _, p := range ix.order {
-		ix.underNotes[p] = underNotesHeading(docs[p])
-		if h := firstHeadingNode(docs[p]); h != nil && isNotesHeading(visibleText(h)) {
-			ix.notesPlaces[p] = true
-		}
-	}
+	ix.markNotesPlaces(spine, landmarks)
 	refs := ix.findRefs(ids, typed)
 	ix.extents(refs, ids)
 	for _, r := range refs {
 		n := ix.byKey[r.key]
+		if r.guessed {
+			n.guesses = append(n.guesses, r)
+		}
 		if n.id != "" {
 			continue
 		}
@@ -178,11 +175,72 @@ func collectNotes(docs map[string]*html.Node, spine []spineItem, landmarks map[s
 		if n.label == "" {
 			n.label = strconv.Itoa(len(ix.notes))
 		}
-		if typed[n.path] {
+		if typed[n.path] || ix.onlyNotesAndHeadings(n.path) {
 			ix.notesDocs[n.path] = true
 		}
 	}
 	return ix
+}
+
+// onlyNotesAndHeadings reports whether every word and image of a document
+// is in a note or a heading: then it is a notes document, its heading the
+// notes body's title.
+func (ix *noteIndex) onlyNotesAndHeadings(path string) bool {
+	outside := false
+	walkVisible(ix.roots[path], func(n *html.Node) bool {
+		if outside || ix.bodies[n] || headingLevel(n) > 0 {
+			return false
+		}
+		if isImageElement(n) {
+			outside = true
+			return false
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.TextNode && countWords(c.Data) > 0 {
+				outside = true
+			}
+		}
+		return !outside
+	})
+	return !outside
+}
+
+// markNotesPlaces marks the notes contexts besides typed documents: the
+// documents the landmarks name as notes, those outside the linear reading
+// order, those whose first heading is a notes heading and the places under
+// a notes heading.
+func (ix *noteIndex) markNotesPlaces(spine []spineItem, landmarks map[string][]string) {
+	// A typed or landmarked notes document starts a carry whatever its
+	// own heading says.
+	starts := map[string]bool{}
+	for p, typed := range ix.notesPlaces {
+		starts[p] = typed
+	}
+	for _, kind := range notesLandmarks {
+		for _, p := range landmarks[kind] {
+			ix.notesPlaces[p] = true
+			starts[p] = true
+		}
+	}
+	for _, it := range spine {
+		if !it.Linear {
+			ix.notesPlaces[it.Path] = true
+		}
+	}
+	carry := false
+	for _, p := range ix.order {
+		ix.underNotes[p] = underNotesHeading(ix.roots[p])
+		h := firstHeadingNode(ix.roots[p])
+		heading := h != nil && isNotesHeading(visibleText(h))
+		if heading || h == nil && carry {
+			ix.notesPlaces[p] = true
+		}
+		// A notes document's context runs on through the documents
+		// without a heading right after it: some converters put each note
+		// in a document of its own, and only the first has the heading.
+		// The first document with a heading stops it.
+		carry = starts[p] || heading || ix.notesPlaces[p] && h == nil
+	}
 }
 
 // docOrder lists the documents in spine order, then the rest by path.
@@ -227,7 +285,7 @@ func indexIDs(path string, root *html.Node, ids map[string]*html.Node) {
 // marked as notes, or all its text is in elements marked as notes and in
 // headings.
 func isNotesTyped(root *html.Node) bool {
-	body := findElement(root, elBody)
+	body := findBody(root)
 	if body == nil {
 		return false
 	}
@@ -278,6 +336,13 @@ type refCues struct {
 	marked, guessed, typedDoc bool
 }
 
+// sure reports whether a link points at the note at t without a guess:
+// it is marked, its target document is a notes document, or the target is
+// marked as a note or sits in an aside.
+func (c refCues) sure(t *html.Node) bool {
+	return c.marked || c.typedDoc || inNoteElement(t)
+}
+
 // classify decides whether a link points at a note; a link that looks
 // like a note reference but has no target is kept for the report.
 func (ix *noteIndex) classify(path string, a *html.Node, ids map[string]*html.Node, typed map[string]bool) (noteRef, bool) {
@@ -290,7 +355,7 @@ func (ix *noteIndex) classify(path string, a *html.Node, ids map[string]*html.No
 	label := strings.Trim(collapse(visibleText(a)), labelTrim)
 	cues := refCues{
 		marked:   hasType(a, typeNoteRef),
-		guessed:  inSup(a) && label != "" && utf8.RuneCountInString(label) <= maxLabelRunes,
+		guessed:  (inSup(a) || bracketed(visibleText(a))) && label != "" && utf8.RuneCountInString(label) <= maxLabelRunes,
 		typedDoc: typed[target],
 	}
 	t := ids[key]
@@ -300,28 +365,41 @@ func (ix *noteIndex) classify(path string, a *html.Node, ids map[string]*html.No
 		}
 		return noteRef{}, false
 	}
-	if !ix.pointsAtNote(t, path, key, target, cues) {
+	if !ix.pointsAtNote(a, t, path, key, target, cues) {
 		return noteRef{}, false
 	}
-	return noteRef{key: key, label: label}, true
+	return noteRef{key: key, label: label, from: path, guessed: !cues.sure(t)}, true
 }
 
 // pointsAtNote reports whether a link from the document at from points at
 // a note at t (key, in the document at target): a marked link, a target
 // marked as a note or in an aside, a target in a notes document, or a
-// superscript label whose target does not link back and sits in a notes
-// context. A superscript label outside one is kept for the report.
-func (ix *noteIndex) pointsAtNote(t *html.Node, from, key, target string, cues refCues) bool {
+// guessed label whose target sits in a notes context. Of a pair that link
+// to each other, the end in the notes context is the note; with both ends
+// in one, the link is a note's way back. A guessed label whose target is
+// outside one is kept for the report, unless it links back or leads out
+// of a notes context, the way back from a note.
+func (ix *noteIndex) pointsAtNote(a, t *html.Node, from, key, target string, cues refCues) bool {
 	switch {
-	case cues.marked || cues.typedDoc || inNoteElement(t):
+	case cues.sure(t):
 		return true
-	case !cues.guessed || linksBack(t, target, from, ix.entry):
+	case !cues.guessed:
 		return false
 	case !ix.notesPlaces[target] && !ix.underNotes[target][t]:
-		ix.ambiguous = append(ix.ambiguous, ambiguousRef{path: from, target: key})
+		// A link from a notes context out of it leads back.
+		if !ix.notesPlaces[from] && !ix.underNotes[from][a] && !linksBack(t, target, from, ix.entry) {
+			ix.ambiguous = append(ix.ambiguous, ambiguousRef{path: from, target: key})
+		}
 		return false
 	}
-	return true
+	return !ix.notesPlaces[from] && !ix.underNotes[from][a] || !linksBack(t, target, from, ix.entry)
+}
+
+// bracketed reports whether a link's text is wrapped in square or curly
+// brackets, the way a note label is written without superscript: [1].
+func bracketed(text string) bool {
+	text = strings.TrimSpace(text)
+	return len(text) >= 2 && (text[0] == '[' && text[len(text)-1] == ']' || text[0] == '{' && text[len(text)-1] == '}')
 }
 
 // firstHeadingNode returns a document's first visible heading.
@@ -336,17 +414,23 @@ func firstHeadingNode(root *html.Node) *html.Node {
 	return h
 }
 
-// underNotesHeading marks the elements of a document whose nearest
-// heading before them is a notes heading.
+// underNotesHeading marks the elements of a document that lie in a notes
+// section: after a notes heading, through its subordinate headings, up to
+// the next heading of the same or a higher level.
 func underNotesHeading(root *html.Node) map[*html.Node]bool {
 	under := map[*html.Node]bool{}
-	state := false
+	notesLevel := 0 // the open notes heading's level; 0 when none is open
 	walkVisible(root, func(n *html.Node) bool {
-		if headingLevel(n) > 0 {
-			state = isNotesHeading(visibleText(n))
+		if level := headingLevel(n); level > 0 {
+			if notesLevel == 0 || level <= notesLevel {
+				notesLevel = 0
+				if isNotesHeading(visibleText(n)) {
+					notesLevel = level
+				}
+			}
 			return false
 		}
-		if state {
+		if notesLevel > 0 {
 			under[n] = true
 		}
 		return true
@@ -448,7 +532,7 @@ func (ix *noteIndex) extents(refs []noteRef, ids map[string]*html.Node) {
 			}
 			n := owner(t, claimed)
 			if n == nil {
-				n = &note{path: path, nodes: extentOf(t, keysOf)}
+				n = &note{path: path, nodes: extentOf(t, keysOf), inline: !isBlockElement(t)}
 				for _, x := range n.nodes {
 					claimed[x] = n
 					ix.bodies[x] = true
@@ -473,7 +557,7 @@ func owner(n *html.Node, claimed map[*html.Node]*note) *note {
 }
 
 func extentOf(t *html.Node, targets map[*html.Node][]string) []*html.Node {
-	if t.Type == html.ElementNode && htmlBlockTags[t.Data] {
+	if isBlockElement(t) {
 		return []*html.Node{t}
 	}
 	start := t
@@ -492,6 +576,22 @@ func extentOf(t *html.Node, targets map[*html.Node][]string) []*html.Node {
 		nodes = append(nodes, s)
 	}
 	return nodes
+}
+
+func isBlockElement(n *html.Node) bool {
+	return n.Type == html.ElementNode && htmlBlockTags[n.Data]
+}
+
+// extentBlocks counts the blocks of an extent: its elements and its
+// runs of text.
+func extentBlocks(nodes []*html.Node) int {
+	n := 0
+	for _, x := range nodes {
+		if x.Type == html.ElementNode || (x.Type == html.TextNode && strings.TrimSpace(x.Data) != "") {
+			n++
+		}
+	}
+	return n
 }
 
 func holdsTarget(n *html.Node, targets map[*html.Node][]string) bool {
@@ -563,6 +663,7 @@ func (ix *noteIndex) Sections(rc *readContext) (title *Title, notes []*Section) 
 	title, titleNode := ix.notesTitle(rc)
 	notes = make([]*Section, 0, len(ix.notes))
 	for _, n := range ix.notes {
+		ix.reportGuesses(n, rc.Rep)
 		view := &noteView{ix: ix, own: n, skip: ix.backlinks(n, rc.Rep)}
 		nrc := *rc
 		nrc.Notes = view
@@ -570,11 +671,25 @@ func (ix *noteIndex) Sections(rc *readContext) (title *Title, notes []*Section) 
 		if len(nodes) == 1 && nodes[0].Type == html.ElementNode && noteContainers[nodes[0].Data] {
 			nodes = children(nodes[0])
 		}
+		nodes = dropNumberBlock(n, nodes, view.skip, rc.Rep)
 		label := &Title{Paragraphs: []*Paragraph{{Inline: []Inline{{Kind: InlineText, Text: n.label}}}}}
+		rc.Rep.generated(n.label)
 		notes = append(notes, &Section{ID: n.id, Title: label, Items: mapBlocks(n.path, nodes, &nrc)})
 	}
 	ix.reportUnreferenced(rc.Rep, titleNode)
 	return title, notes
+}
+
+// reportGuesses reports how a note rests on a guess: each reference that
+// was a bare superscript or bracketed label, and text that runs on from an
+// inline anchor over more than one block.
+func (ix *noteIndex) reportGuesses(n *note, rep *reportBuilder) {
+	for _, g := range n.guesses {
+		rep.warn(WarnGuessedNote, g.from, n.id, "superscript link to "+g.key)
+	}
+	if blocks := extentBlocks(n.nodes); n.inline && blocks > 1 {
+		rep.warn(WarnGuessedNote, n.path, n.id, fmt.Sprintf("text after an inline anchor, %d blocks", blocks))
+	}
 }
 
 // notesTitle reads the first heading of the first notes document that
@@ -608,6 +723,84 @@ func (ix *noteIndex) notesTitle(rc *readContext) (*Title, *html.Node) {
 	return nil, nil
 }
 
+// skipEmptied skips the block that held a dropped link back and now holds
+// nothing but brackets: some converters write the link back as [←1] in a
+// block of its own.
+func skipEmptied(a *html.Node, skip map[*html.Node]bool) {
+	b := a.Parent
+	for b != nil && b.Type == html.ElementNode && !isBlockElement(b) {
+		b = b.Parent
+	}
+	if b == nil || b.Type != html.ElementNode {
+		return
+	}
+	if strings.Trim(collapse(restText(b, skip)), labelTrim) == "" {
+		skip[b] = true
+	}
+}
+
+// reasonNoteNumber is why a note's number paragraph is dropped.
+const reasonNoteNumber = "repeats the note's label"
+
+// dropNumberBlock drops a note's first block when it holds nothing but
+// the note's label, brackets and a trailing dot aside: the label is the
+// note's title already. The app's EPUB generator writes notes that way.
+// A block with an image or other content besides text stays. The backlinks
+// in skip are dropped, and reported, already: a block they empty is passed
+// over, and their text is no part of the label or of what is reported.
+func dropNumberBlock(n *note, nodes []*html.Node, skip map[*html.Node]bool, rep *reportBuilder) []*html.Node {
+	for i, x := range nodes {
+		if x.Type == html.TextNode && strings.TrimSpace(x.Data) == "" || skip[x] {
+			continue
+		}
+		if x.Type != html.ElementNode || !isBlockElement(x) || !onlyText(x) {
+			return nodes
+		}
+		text := restText(x, skip)
+		if trimLabel(text) != trimLabel(n.label) {
+			return nodes
+		}
+		rep.dropText(DropNoteNumber, n.path, text, countWords(text), reasonNoteNumber)
+		return nodes[i+1:]
+	}
+	return nodes
+}
+
+// nonTextElements hold content that is no text: pictures, media, formulas
+// and tables.
+var nonTextElements = map[string]bool{
+	elImg: true, elImage: true, elSVG: true, "object": true, "embed": true, "video": true,
+	"audio": true, "iframe": true, "canvas": true, "math": true, elTable: true,
+}
+
+// onlyText reports whether n holds no element of non-text content.
+func onlyText(n *html.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && (nonTextElements[c.Data] || !onlyText(c)) {
+			return false
+		}
+	}
+	return true
+}
+
+// restText is the visible text of b without that of the nodes in skip.
+func restText(b *html.Node, skip map[*html.Node]bool) string {
+	rest := visibleText(b)
+	walkVisible(b, func(x *html.Node) bool {
+		if skip[x] {
+			rest = strings.Replace(rest, visibleText(x), "", 1)
+			return false
+		}
+		return true
+	})
+	return rest
+}
+
+// trimLabel is a note label without spacing, brackets and a trailing dot.
+func trimLabel(s string) string {
+	return strings.TrimRight(strings.Trim(collapse(s), labelTrim), ".")
+}
+
 // backlinks finds the links in a note that lead back to the text and
 // reports them dropped.
 func (ix *noteIndex) backlinks(n *note, rep *reportBuilder) map[*html.Node]bool {
@@ -629,7 +822,9 @@ func (ix *noteIndex) backlinks(n *note, rep *reportBuilder) map[*html.Node]bool 
 			return true
 		}
 		skip[a] = true
-		rep.drop(DropBacklink, n.path, countWords(visibleText(a)), reason)
+		label := visibleText(a)
+		rep.dropText(DropBacklink, n.path, label, countWords(label), reason)
+		skipEmptied(a, skip)
 		return false
 	}
 	for _, x := range n.nodes {
@@ -640,31 +835,43 @@ func (ix *noteIndex) backlinks(n *note, rep *reportBuilder) map[*html.Node]bool 
 	return skip
 }
 
-// reportUnreferenced reports the words of each notes document outside
-// every note and the notes title.
+// isImageElement reports whether n is an image of the text.
+func isImageElement(n *html.Node) bool {
+	return n.Type == html.ElementNode && (n.Data == elImg || n.Data == elImage || n.Data == elSVG)
+}
+
+// reportUnreferenced reports the words and images of each notes document
+// outside every note and the notes title.
 func (ix *noteIndex) reportUnreferenced(rep *reportBuilder, titleNode *html.Node) {
 	for _, path := range ix.order {
 		if !ix.notesDocs[path] {
 			continue
 		}
-		words := 0
+		var text strings.Builder
 		var walk func(n *html.Node)
 		walk = func(n *html.Node) {
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
 				switch {
 				case ix.bodies[c] || c == titleNode:
+				case isImageElement(c):
+					rep.drop(DropImage, path, 0, reasonImageOutsideNotes)
 				case c.Type == html.TextNode:
-					words += countWords(c.Data)
+					text.WriteString(c.Data)
+				case c.Type == html.ElementNode && (htmlBlockTags[c.Data] || c.Data == elBR):
+					// Blocks and line breaks part words, as in sourceTokens.
+					text.WriteByte(' ')
+					walk(c)
+					text.WriteByte(' ')
 				case c.Type == html.ElementNode && !skipElements[c.Data]:
 					walk(c)
 				}
 			}
 		}
-		if body := findElement(ix.roots[path], elBody); body != nil {
+		if body := findBody(ix.roots[path]); body != nil {
 			walk(body)
 		}
-		if words > 0 {
-			rep.drop(DropUnreferencedNote, path, words, reasonUnreferenced)
+		if words := countWords(text.String()); words > 0 {
+			rep.dropText(DropUnreferencedNote, path, text.String(), words, reasonUnreferenced)
 		}
 	}
 }

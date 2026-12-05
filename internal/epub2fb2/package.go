@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -670,15 +671,25 @@ func (p *epubPackage) readGuide(refs []opfReference) error {
 		if ref.Type == "" {
 			continue
 		}
-		target, _, external, err := resolveEntry(p.opfPath, ref.Href, p.entry)
+		target, frag, external, err := resolveEntry(p.opfPath, ref.Href, p.entry)
 		if err != nil {
 			return err
 		}
 		if !external {
-			p.addLandmark(ref.Type, target)
+			p.addLandmark(ref.Type, landmarkTarget(ref.Type, target, frag))
 		}
 	}
 	return nil
+}
+
+// landmarkTarget is what a landmark of kind records: the document, or for
+// front matter the document and the fragment, which bounds the part it
+// names.
+func landmarkTarget(kind, doc, frag string) string {
+	if frag != "" && slices.Contains(frontLandmarks, kind) {
+		return doc + "#" + frag
+	}
+	return doc
 }
 
 func (p *epubPackage) addLandmark(kind, target string) {
@@ -891,7 +902,7 @@ func (p *epubPackage) navList(navPath string, list *html.Node, depth int) error 
 
 // navLandmark records one landmarks link under each of its types.
 func (p *epubPackage) navLandmark(navPath string, a *html.Node) error {
-	target, _, external, err := resolveEntry(navPath, attr(a, "href"), p.entry)
+	target, frag, external, err := resolveEntry(navPath, attr(a, "href"), p.entry)
 	if err != nil {
 		return err
 	}
@@ -899,7 +910,7 @@ func (p *epubPackage) navLandmark(navPath string, a *html.Node) error {
 		return nil
 	}
 	for _, kind := range strings.Fields(strings.ToLower(attr(a, "epub:type"))) {
-		p.addLandmark(kind, target)
+		p.addLandmark(kind, landmarkTarget(kind, target, frag))
 	}
 	return nil
 }

@@ -134,7 +134,19 @@ func (f *flowSink) node(n Node) {
 	f.items = append(f.items, flowItem{Node: n, Anchors: f.rd.takeAnchors()})
 }
 
-func (f *flowSink) author(p *Paragraph) { f.node(p) }
+// author places an author line that no quote, poem or epigraph took: it
+// joins the cite right before it, else it becomes the author of a cite with
+// no text. FB2 has no author line of its own in a section, and an FB2 cite
+// holding only its author is written as a lone author line.
+func (f *flowSink) author(p *Paragraph) {
+	if len(f.items) > 0 {
+		if c, ok := f.items[len(f.items)-1].Node.(*Cite); ok {
+			c.TextAuthors = append(c.TextAuthors, p)
+			return
+		}
+	}
+	f.node(&Cite{TextAuthors: []*Paragraph{p}})
+}
 
 // finish keeps the anchors found after the last item.
 func (f *flowSink) finish() {
@@ -387,6 +399,13 @@ func (rd *reader) block(n *html.Node, s sink) *html.Node {
 	return rd.classedBlock(n, s)
 }
 
+// blankEmptyLine reports an element of an empty-line class that holds
+// nothing: the class names spacing, and an element that holds anything
+// keeps it.
+func blankEmptyLine(n *html.Node) bool {
+	return hasClass(n, emptyLineClasses) && collapse(visibleText(n)) == "" && onlyText(n)
+}
+
 // classedBlock maps a block by its class or semantics.
 func (rd *reader) classedBlock(n *html.Node, s sink) *html.Node {
 	switch {
@@ -409,7 +428,7 @@ func (rd *reader) classedBlock(n *html.Node, s sink) *html.Node {
 				s.node(&Subtitle{Inline: l})
 			}
 		}
-	case hasClass(n, emptyLineClasses):
+	case blankEmptyLine(n):
 		s.node(&EmptyLine{})
 	case !rd.hasBlock[n]:
 		rd.paragraphs(children(n), s, n.Data == elP && !holdsImage(n), false)
@@ -497,13 +516,15 @@ func isDinkus(l []Inline) bool {
 // heading emits a section heading. Its lines are joined into one: the
 // site's contents list reads only the first paragraph of a title.
 func (rd *reader) heading(n *html.Node, level int, s sink) {
+	words, linkWords := rd.words, rd.linkWords
 	line := joinLines(rd.childLines(n))
 	if isBlank(line) {
 		return
 	}
 	part := rd.partPending || hasType(n, "part")
 	rd.partPending = false
-	s.heading(&heading{Level: level, Title: &Title{Paragraphs: []*Paragraph{{Inline: line}}}, Part: part})
+	s.heading(&heading{Level: level, Title: &Title{Paragraphs: []*Paragraph{{Inline: line}}}, Part: part,
+		Words: rd.words - words, LinkWords: rd.linkWords - linkWords})
 }
 
 // siblingRun returns n and the element siblings after it that match,

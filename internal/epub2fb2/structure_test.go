@@ -3,6 +3,7 @@ package epub2fb2
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,6 +104,17 @@ func TestBuildBodyPartsFlatLevels(t *testing.T) {
 			`<h2>Глава 3</h2><p>текст три</p>`), nil, nil, "")
 		assertTree(t, res.Sections, partsTree)
 	})
+	// The corpus case (the app's generator): parts at h1 hold chapters at
+	// h2, and the epilogue at h1 comes after the last part, not inside it.
+	t.Run("a part over lower chapters does not hold a later peer", func(t *testing.T) {
+		want := []string{"section(Часть 4){section(Глава 1){p:текст}}", "section(Эпилог){p:конец}"}
+		for name, first := range map[string]string{"heading-only file": `<h1>Часть 4</h1>`, "marked": `<h1 epub:type="part">Часть 4</h1>`} {
+			res, _ := build5(t, flows(t, first, `<h2>Глава 1</h2><p>текст</p>`, `<h1>Эпилог</h1><p>конец</p>`), nil, nil, "")
+			if got := dumpSections(res.Sections); !slices.Equal(got, want) {
+				t.Errorf("%s: tree = %q, want %q", name, got, want)
+			}
+		}
+	})
 	t.Run("a heading-only file is not a part before text", func(t *testing.T) {
 		res, _ := build5(t, flows(t, `<h1>Пролог</h1>`, `<p>текст</p>`, `<h1>Глава 1</h1><p>ещё</p>`), nil, nil, "")
 		assertTree(t, res.Sections, []string{"section(Пролог){p:текст}", "section(Глава 1){p:ещё}"})
@@ -177,7 +189,8 @@ func TestBuildBodyCoverPage(t *testing.T) {
 	t.Run("OPF cover", func(t *testing.T) {
 		res, rep := build5(t, flows(t, cover, `<h1>Глава</h1><p>текст</p>`), nil, nil, "OEBPS/cover.png")
 		assertTree(t, res.Sections, []string{"section(Глава){p:текст}"})
-		if res.CoverPath != "OEBPS/cover.png" || len(rep.Dropped) != 0 {
+		wantDrop := []Dropped{{Kind: DropCoverPage, Path: "OEBPS/d1.xhtml", Reason: reasonOPFCover}}
+		if res.CoverPath != "OEBPS/cover.png" || !reflect.DeepEqual(rep.Dropped, wantDrop) {
 			t.Errorf("cover %q, dropped %+v", res.CoverPath, rep.Dropped)
 		}
 	})
@@ -218,6 +231,49 @@ func TestBuildBodyContentsPageDropped(t *testing.T) {
 		assertTree(t, res.Sections, []string{"section(Глава){p:текст}"})
 		if len(rep.Dropped) != 1 || rep.Dropped[0].Reason != "landmark toc" || rep.Dropped[0].Words != docs[0].Words {
 			t.Errorf("dropped = %+v", rep.Dropped)
+		}
+	})
+	// The reviewer's case: the book's title comes before the contents
+	// heading.
+	t.Run("contents heading after the book title", func(t *testing.T) {
+		docs := flows(t, `<h1>Название книги</h1><h2>Оглавление</h2>`+
+			`<p><a href="d2.xhtml">Глава первая о начале путешествия героя и его первых открытиях</a></p>`+
+			`<p><a href="d2.xhtml">Глава вторая о возвращении героя домой после долгой дороги</a></p>`, `<h1>Глава</h1><p>текст</p>`)
+		res, rep := build5(t, docs, nil, nil, "")
+		assertTree(t, res.Sections, []string{"section(Глава){p:текст}"})
+		if len(rep.Dropped) != 1 || rep.Dropped[0].Reason != reasonContentsHeadingLinks {
+			t.Errorf("dropped = %+v", rep.Dropped)
+		}
+	})
+	// The contents heading's own words are not counted against the links:
+	// the app's EPUB generator writes a short page of a heading and a few
+	// one-word links.
+	t.Run("short contents page", func(t *testing.T) {
+		docs := flows(t, `<h1>Содержание</h1><p><a href="d2.xhtml">Пролог</a></p>`+
+			`<p><a href="d2.xhtml">Глава</a></p><p><a href="d2.xhtml">Эпилог</a></p>`, `<h1>Глава</h1><p>текст</p>`)
+		res, rep := build5(t, docs, nil, nil, "")
+		assertTree(t, res.Sections, []string{"section(Глава){p:текст}"})
+		if len(rep.Dropped) != 1 || rep.Dropped[0].Reason != reasonContentsHeadingLinks {
+			t.Errorf("dropped = %+v", rep.Dropped)
+		}
+		// Other text under the heading still counts.
+		docs = flows(t, `<h1>Содержание</h1><p>Несколько слов вступления.</p><p><a href="d2.xhtml">Пролог</a></p>`+
+			`<p><a href="d2.xhtml">Глава</a></p><p><a href="d2.xhtml">Эпилог</a></p>`, `<h1>Глава</h1><p>текст</p>`)
+		if _, rep := build5(t, docs, nil, nil, ""); len(rep.Dropped) != 0 {
+			t.Errorf("with prose: dropped = %+v", rep.Dropped)
+		}
+		// A linked heading leaves both sides of the share: two of the
+		// three other words in links is below the line, three of three
+		// is over it.
+		docs = flows(t, `<h1 id="toc"><a href="#toc">Содержание</a></h1><p>Предисловие.</p>`+
+			`<p><a href="d2.xhtml#a">Раз</a> <a href="d2.xhtml#b">Два</a></p>`, `<h1>Глава</h1><p id="a">текст</p><p id="b">ещё</p>`)
+		if _, rep := build5(t, docs, nil, nil, ""); len(rep.Dropped) != 0 {
+			t.Errorf("linked heading: dropped = %+v", rep.Dropped)
+		}
+		docs = flows(t, `<h1 id="toc"><a href="#toc">Содержание</a></h1><p><a href="d2.xhtml">Предисловие</a></p>`+
+			`<p><a href="d2.xhtml#a">Раз</a> <a href="d2.xhtml#b">Два</a></p>`, `<h1>Глава</h1><p id="a">текст</p><p id="b">ещё</p>`)
+		if _, rep := build5(t, docs, nil, nil, ""); len(rep.Dropped) != 1 {
+			t.Errorf("linked heading, all links: dropped = %+v", rep.Dropped)
 		}
 	})
 	t.Run("nav document", func(t *testing.T) {
@@ -310,6 +366,117 @@ func TestBuildBodyFrontBackMatter(t *testing.T) {
 		_, rep := build5(t, docs, nil, map[string][]string{landmarkTitlePage: {"OEBPS/d1.xhtml"}}, "")
 		if front := warnings(&rep, WarnFrontMatter); len(front) != 1 || front[0].Path != "OEBPS/d1.xhtml" {
 			t.Errorf("front matter = %+v", front)
+		}
+	})
+	// A landmark with a fragment names that part of the document: from
+	// its anchor up to the next heading. The chapters after it in the same
+	// file are the book's, and the front run ends there.
+	t.Run("a landmark names a fragment", func(t *testing.T) {
+		one := `<h1 id="title">Тестовая книга</h1><p>Роман.</p><h1>Первая глава</h1><p>Первый абзац.</p>` +
+			`<h1>Вторая глава</h1><p>Второй абзац.</p>`
+		for name, c := range map[string]struct {
+			docs []string
+			want []string
+		}{
+			"chapters after it": {[]string{one}, []string{"sec-1"}},
+			"text before the anchor": {
+				[]string{`<p>Вступление.</p><h1 id="title">Тестовая книга</h1><h1>Глава</h1><p>Текст.</p>`}, []string{"sec-2"},
+			},
+			"the fragment ends the doc": {
+				[]string{`<h1 id="title">Тестовая книга</h1><p>Роман.</p>`, `<p>© Издательство.</p>`, `<h1>Глава</h1><p>Текст.</p>`},
+				[]string{"sec-1", "sec-2"},
+			},
+			"the next file is no front": {[]string{one, `<p>© Издательство.</p>`}, []string{"sec-1"}},
+			"an anchor on a paragraph": {
+				[]string{`<p>Вступление.</p><p id="title">Тестовая книга</p><h1>Глава</h1><p>Текст.</p>`}, []string{"sec-2"},
+			},
+			"a lower heading after it": {
+				[]string{`<h1 id="title">Книга</h1><h2>Глава</h2><p>Текст.</p>`, `<h1>Часть</h1><p>Ещё.</p>`}, []string{"sec-1"},
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				res, rep := build5(t, flows(t, c.docs...), nil, map[string][]string{landmarkTitlePage3: {"OEBPS/d1.xhtml#title"}}, "")
+				var ids []string
+				for _, w := range warnings(&rep, WarnFrontMatter) {
+					ids = append(ids, w.SectionID)
+				}
+				if !slices.Equal(ids, c.want) {
+					t.Errorf("front matter = %v, want %v; tree %q", ids, c.want, dumpSections(res.Sections))
+				}
+				// The front part holds no text of the book's.
+				for _, w := range warnings(&rep, WarnFrontMatter) {
+					for _, sec := range res.Sections {
+						if sec.ID == w.SectionID && strings.Contains(dumpSections([]*Section{sec})[0], "Текст") {
+							t.Errorf("front section %s holds the chapter: %q", sec.ID, dumpSections(res.Sections))
+						}
+					}
+				}
+			})
+		}
+		// An anchor the document lacks names the whole document.
+		_, rep := build5(t, flows(t, `<h1>Титул</h1><p>Роман.</p>`, `<h1>Глава</h1><p>Текст.</p>`), nil,
+			map[string][]string{landmarkTitlePage3: {"OEBPS/d1.xhtml#none"}}, "")
+		if front := warnings(&rep, WarnFrontMatter); len(front) != 1 || front[0].SectionID != "sec-1" {
+			t.Errorf("missing anchor: front matter = %+v", front)
+		}
+	})
+	// A page of the book's title and author names alone is a title page,
+	// headed or not; a chapter named like the book is not.
+	t.Run("a title page", func(t *testing.T) {
+		docs := flows(t, `<div class="titleblock"><p class="title">Лев Толстой</p><p class="title">Война и мир</p></div>`,
+			`<h1>Война и мир</h1><p>Начало романа.</p>`)
+		rep := &reportBuilder{}
+		buildBodyFor(docs, nil, nil, "", wordSet("Война и мир", "Толстой, Лев Николаевич"), rep)
+		r := rep.report()
+		// Each title line is a heading, so the page opens two sections:
+		// both are flagged.
+		want := []Warning{
+			{Code: WarnFrontMatter, Path: "OEBPS/d1.xhtml", SectionID: "sec-1", Detail: hintTitlePage},
+			{Code: WarnFrontMatter, Path: "OEBPS/d1.xhtml", SectionID: "sec-2", Detail: hintTitlePage},
+		}
+		if front := warnings(&r, WarnFrontMatter); !reflect.DeepEqual(front, want) {
+			t.Errorf("front matter = %+v, want %+v", front, want)
+		}
+	})
+	// The corpus case: the story's first page has no heading. It does not
+	// join the title page's section, so it is neither hidden in the title
+	// page nor flagged with it.
+	t.Run("text after a title page starts its own section", func(t *testing.T) {
+		docs := flows(t, `<h1>Лев Толстой</h1><h1>Война и мир</h1>`, `<p>Начало романа без заголовка.</p>`,
+			`<h1>Глава 1</h1><p>текст</p>`)
+		rep := &reportBuilder{}
+		res := buildBodyFor(docs, nil, nil, "", wordSet("Война и мир", "Лев Толстой"), rep)
+		assertTree(t, res.Sections, []string{"section(Лев Толстой){}", "section(Война и мир){}",
+			"section(){p:Начало романа без заголовка.}", "section(Глава 1){p:текст}"})
+		r := rep.report()
+		if front := warnings(&r, WarnFrontMatter); len(front) != 2 || front[1].SectionID != "sec-2" {
+			t.Errorf("front matter = %+v, want sec-1 and sec-2", front)
+		}
+	})
+	// Pages outside the reading order come last: they are back matter even
+	// when every reading page before them is front matter.
+	// Project Gutenberg ends its books with its license on a page of its
+	// own, Wikisource's export with a page about the edition.
+	t.Run("a distributor's closing page", func(t *testing.T) {
+		for _, last := range []string{
+			`<p>*** END OF THE PROJECT GUTENBERG EBOOK ДУХОВНЫЕ ОДЫ ***</p><p>Updated editions will replace the previous one.</p>`,
+			`<h1>Об этом электронном издании</h1><p>Эта книга из Викитеки — цифровой библиотеки.</p>`,
+			"<h1>Об\u00a0этом электронном издании</h1><p>Wikisource writes a no-break space.</p>",
+			`<h1>В издательстве Freedom Letters вышли книги:</h1><p>Список книг.</p>`,
+			`<h1>About this digital edition</h1><p>This e-book comes from the online library Wikisource.</p>`,
+		} {
+			_, rep := build5(t, flows(t, `<h1>Глава</h1><p>Текст.</p>`, last), nil, nil, "")
+			if back := warnings(&rep, WarnBackMatter); len(back) != 1 || back[0].Path != "OEBPS/d2.xhtml" {
+				t.Errorf("%.40s: back matter = %+v, want the closing page", last, back)
+			}
+		}
+	})
+	t.Run("a non-linear page ends the front run", func(t *testing.T) {
+		docs := flows(t, `<p>© Иван Автор, текст.</p>`, `<p>© Издательство, приложение.</p>`)
+		docs[1].Linear = false
+		_, rep := build5(t, docs, nil, nil, "")
+		if front := warnings(&rep, WarnFrontMatter); len(front) != 1 || front[0].Path != "OEBPS/d1.xhtml" {
+			t.Errorf("front matter = %+v, want d1 only", front)
 		}
 	})
 	t.Run("a long first document is not front matter", func(t *testing.T) {

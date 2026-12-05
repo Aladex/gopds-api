@@ -2,6 +2,7 @@ package epub2fb2
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -184,7 +185,12 @@ func TestNotesListItems(t *testing.T) {
 		srcDoc{notesPath, `<h1>Примечания</h1><ol><li id="n1">Текст. <a href="ch1.xhtml#r1">↩</a></li></ol>`})
 	r.assertFlow(t, ch1Path, "p:Слово<note #note-1><sup>1</sup></note>.")
 	r.assertNotes(t, "section(1){p:Текст.}")
-	r.assertFlow(t, notesPath, "h1:Примечания")
+	// Only the heading is left outside the note: the document is a notes
+	// document, its heading the notes title.
+	r.assertFlow(t, notesPath)
+	if r.title == nil || nodeText(r.title) != "Примечания " {
+		t.Errorf("notes title = %+v", r.title)
+	}
 	if d := r.rep.Dropped; len(d) != 1 || d[0].Kind != DropBacklink || d[0].Path != notesPath {
 		t.Errorf("dropped = %+v, want one backlink", d)
 	}
@@ -442,6 +448,9 @@ func TestNotesSupNeedsNotesContext(t *testing.T) {
 		"english heading":          {notesOpts{}, `<h2>Endnotes</h2><p id="x">Сноска.</p>`},
 		"heading with words":       {notesOpts{}, `<h1>Примечания переводчика</h1><p id="x">Сноска.</p>`},
 		"notes grouped by chapter": {notesOpts{}, `<h1>Примечания</h1><h2>Глава 1</h2><p id="x">Сноска.</p>`},
+		// The reviewer's case: a notes section has its own subsections.
+		"under a subsection of a notes heading": {notesOpts{},
+			`<h1>Глава первая</h1><p>Основной текст.</p><section><h2>Примечания</h2><h3>Редакторские пояснения</h3><p id="x">Сноска.</p></section>`},
 		"under a heading in a chapter": {notesOpts{},
 			`<h1>Глава</h1><p>Текст главы.</p><h2>Сноски</h2><p id="x">Сноска.</p>`},
 	}
@@ -461,6 +470,10 @@ func TestNotesSupNeedsNotesContext(t *testing.T) {
 	})
 	t.Run("a chapter after a notes heading", func(t *testing.T) {
 		r := readNotes(t, ref, srcDoc{notesPath, `<h1>Глава</h1><h2>Примечания</h2><p>Сноска.</p><h2>Глава 2</h2><p id="x">Текст.</p>`})
+		r.assertNotes(t)
+	})
+	t.Run("a higher heading after a notes heading", func(t *testing.T) {
+		r := readNotes(t, ref, srcDoc{notesPath, `<h2>Глава</h2><h3>Примечания</h3><p>Сноска.</p><h1>Часть 2</h1><p id="x">Текст.</p>`})
 		r.assertNotes(t)
 	})
 	t.Run("a heading that only starts like a notes heading", func(t *testing.T) {
@@ -484,4 +497,249 @@ func TestNotesTargetsNameEntries(t *testing.T) {
 	if w := warnings(&r.rep, WarnUnresolvedNote); len(w) != 1 || w[0].Detail != "Notes.xhtml#N1" {
 		t.Errorf("warnings = %+v, want the case-changed fragment unresolved", r.rep.Warnings)
 	}
+}
+
+// TestNotesDocumentOfNotesAndHeading: a document holding a heading and
+// notes, nothing else, is a notes document: it leaves the body, and its
+// heading titles the notes body.
+func TestNotesDocumentOfNotesAndHeading(t *testing.T) {
+	ref := srcDoc{ch1Path, `<p>Текст<a epub:type="noteref" href="notes.xhtml#n1">1</a>.</p>`}
+	t.Run("asides under a heading", func(t *testing.T) {
+		r := readNotes(t, ref, srcDoc{notesPath, `<h1>Примечания</h1><aside epub:type="footnote" id="n1"><p>Сноска.</p></aside>`})
+		if _, inBody := r.flows[notesPath]; inBody {
+			t.Errorf("notes document read as body: %q", r.flows[notesPath])
+		}
+		if r.title == nil || nodeText(r.title) != "Примечания " {
+			t.Errorf("notes title = %+v", r.title)
+		}
+		r.assertNotes(t, "section(1){p:Сноска.}")
+	})
+	t.Run("text beside the notes keeps the document", func(t *testing.T) {
+		r := readNotes(t, ref, srcDoc{notesPath, `<h1>Глава</h1><p>Своё слово.</p><aside epub:type="footnote" id="n1"><p>Сноска.</p></aside>`})
+		r.assertFlow(t, notesPath, "h1:Глава", "p:Своё слово.")
+	})
+}
+
+// TestNotesNumberParagraph: the app's EPUB generator opens each note with
+// its number in a paragraph of its own; the number is the note's title,
+// so the paragraph is dropped, and reported, rather than kept twice.
+func TestNotesNumberParagraph(t *testing.T) {
+	r := readNotes(t,
+		srcDoc{ch1Path, `<p>Слово<a href="notes.xhtml#note-n_1"><sup>1</sup></a> и<a href="notes.xhtml#note-n_2"><sup>2</sup></a>.</p>`},
+		srcDoc{notesPath, `<div class="titleblock_nobreak"><p class="title">Примечания</p></div>` +
+			"<div class=\"note\" id=\"note-n_1\">\n  <p class=\"notenum\">1.</p>\n  <p>Первая сноска.</p>\n</div>" +
+			`<div class="note" id="note-n_2"><p>2 – вторая сноска.</p></div>`})
+	r.assertNotes(t, "section(1){p:Первая сноска.}", "section(2){p:2 – вторая сноска.}")
+	if d := r.rep.Dropped; len(d) != 1 || d[0].Kind != DropNoteNumber || d[0].Path != notesPath {
+		t.Errorf("dropped = %+v, want the first note's number", d)
+	}
+	// A block with anything besides the label is no number block: its
+	// picture stays in the note.
+	for name, block := range map[string]string{
+		"an image beside the number": `<p><img src="diagram.png"/>1</p>`,
+		"an image deeper in":         `<p><span><img src="diagram.png"/></span>1</p>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := minimalEPUB3(t, `<h1>Глава</h1><p>Текст<a epub:type="noteref" href="#n">1</a>.</p>`+
+				`<aside epub:type="footnote" id="n">`+block+`<p>Пояснение.</p></aside>`)
+			files["OEBPS/diagram.png"] = pngBytes(t, 2, 2)
+			res := mustConvert(t, buildEPUB(t, files), &Options{})
+			if res.Report.Counts.Images != 1 || len(res.Report.Dropped) != 0 {
+				t.Errorf("images %d, dropped %+v", res.Report.Counts.Images, res.Report.Dropped)
+			}
+		})
+	}
+	// A backlink already dropped is not dropped again as the number: a
+	// source word is credited once.
+	for name, body := range map[string]string{
+		"a backlink alone":       `<p><a epub:type="backlink" href="#r">a</a></p><p>Пояснение.</p>`,
+		"a backlink and number":  `<p><a epub:type="backlink" href="#r">↑</a> a</p><p>Пояснение.</p>`,
+		"a backlink, the number": `<p><a epub:type="backlink" href="#r">↑</a></p><p>a</p><p>Пояснение.</p>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := minimalEPUB3(t, `<h1>Глава</h1><p id="r">Текст <a epub:type="noteref" href="#n">a</a>.</p>`+
+				`<aside epub:type="footnote" id="n">`+body+`</aside>`)
+			res := mustConvert(t, buildEPUB(t, files), &Options{})
+			cov := res.Report.Coverage
+			if cov.DroppedWords != 1 || cov.MissingWords != 0 {
+				t.Errorf("coverage %+v, dropped %+v", cov, res.Report.Dropped)
+			}
+		})
+	}
+}
+
+// TestNotesBracketLabels: a bracketed label without superscript is taken
+// like a superscript one, the app's EPUB generator's note link: in a notes
+// context it is a guessed note, outside one it stays a link and is
+// reported.
+func TestNotesBracketLabels(t *testing.T) {
+	notes := srcDoc{notesPath, `<div class="titleblock_nobreak"><p class="title">Примечания</p></div>` +
+		`<div class="note" id="note-n_1"><p class="notenum">1</p><p>Первая.</p></div>` +
+		`<div class="note" id="note-n_2"><p>Вторая.</p></div>`}
+	r := readNotes(t, srcDoc{ch1Path, `<p>Слово<a href="notes.xhtml#note-n_1">[1]</a> и<a href="notes.xhtml#note-n_2">{2}</a>.</p>`}, notes)
+	r.assertNotes(t, "section(1){p:Первая.}", "section(2){p:Вторая.}")
+	if w := warnings(&r.rep, WarnGuessedNote); len(w) != 2 {
+		t.Errorf("guessed notes = %+v, want two", w)
+	}
+	// Each guessed reference is reported, also to a note an earlier
+	// reference, typed or guessed, already made.
+	t.Run("every guessed reference", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, `<p>Слово<a epub:type="noteref" href="notes.xhtml#note-n_1">1</a>` +
+			` ещё<a href="notes.xhtml#note-n_1">[1]</a> и<a href="notes.xhtml#note-n_1">{1}</a>` +
+			` и<a href="notes.xhtml#note-n_2">[2]</a> снова<a href="notes.xhtml#note-n_2">[2]</a>.</p>`}, notes)
+		r.assertNotes(t, "section(1){p:Первая.}", "section(2){p:Вторая.}")
+		var ids []string
+		for _, w := range warnings(&r.rep, WarnGuessedNote) {
+			ids = append(ids, w.SectionID)
+		}
+		if want := []string{"note-1", "note-1", "note-2", "note-2"}; !slices.Equal(ids, want) {
+			t.Errorf("guessed notes = %v, want %v", ids, want)
+		}
+	})
+	t.Run("outside a notes context", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, `<p>См.<a href="ch2.xhtml#x">[1]</a>.</p>`},
+			srcDoc{"OEBPS/ch2.xhtml", `<h1>Глава</h1><p id="x">Текст главы.</p>`})
+		r.assertNotes(t)
+		if w := warnings(&r.rep, WarnAmbiguousNoteLink); len(w) != 1 {
+			t.Errorf("ambiguous = %+v, want one", w)
+		}
+	})
+	t.Run("a long bracketed label is no note label", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, `<p>См.<a href="notes.xhtml#note-n_1">[12345]</a>.</p>`}, notes)
+		r.assertNotes(t)
+	})
+	t.Run("brackets on one side only", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, `<p>См.<a href="notes.xhtml#note-n_1">[1</a>.</p>`}, notes)
+		r.assertNotes(t)
+	})
+}
+
+// TestNotesMutualPairInNotesContext: Project Gutenberg links a reference
+// and its note both ways; the end that lies in a notes context is the
+// note, and its link back is dropped.
+func TestNotesMutualPairInNotesContext(t *testing.T) {
+	pair := `<p>Дуб<a class="fnanchor" href="ch1.xhtml#Footnote_1" id="FNanchor_1">[1]</a> шумел.</p>` +
+		`<div class="footnotes"><h3>FOOTNOTES:</h3><div class="footnote">` +
+		`<p><a id="Footnote_1" href="ch1.xhtml#FNanchor_1" class="label">[1]</a> Букв. «дуб».</p></div></div>`
+	r := readNotes(t, srcDoc{ch1Path, `<h2>Сон</h2>` + pair})
+	r.assertNotes(t, "section(1){p:Букв. «дуб».}")
+	r.assertFlow(t, ch1Path, "h2:Сон", "p:Дуб<note #note-1>[1]</note> шумел.", "h3:FOOTNOTES:")
+	// With both ends in a notes context neither is told from the other,
+	// whether the context is the document or a notes heading in it.
+	t.Run("both ends in a notes context", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, pair})
+		r.assertNotes(t)
+		r = readNotes(t, srcDoc{ch1Path, `<h1>Глава</h1><p>Текст.</p><h2>Примечания</h2>` +
+			`<p><a id="a1" href="ch1.xhtml#b1">[1]</a> Первое.</p><p><a id="b1" href="ch1.xhtml#a1">[2]</a> Второе.</p>`})
+		r.assertNotes(t)
+	})
+	// A note's link back to an empty anchor before the reference's
+	// paragraph links to no note: it leads back, and is not reported. Its
+	// text is the source's and stays.
+	t.Run("a link back to an anchor", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, `<a id="r1"></a><p>Слово<a href="notes.xhtml#n1">[1]</a>.</p>`},
+			srcDoc{notesPath, `<h1>Примечания</h1><div class="note" id="n1"><p><a href="ch1.xhtml#r1">[1]</a> Сноска.</p></div>`})
+		r.assertNotes(t, "section(1){p:[1] Сноска.}")
+		if w := warnings(&r.rep, WarnAmbiguousNoteLink); len(w) != 0 {
+			t.Errorf("ambiguous = %+v, want none", w)
+		}
+		// The same under a notes heading at the end of a chapter.
+		r = readNotes(t, srcDoc{ch1Path, `<h1>Глава</h1><a id="r1"></a><p>Слово<a href="#n1">[1]</a>.</p>` +
+			`<h2>Примечания</h2><p id="n1"><a href="#r1">[1]</a> Сноска.</p>`})
+		if w := warnings(&r.rep, WarnAmbiguousNoteLink); len(w) != 0 {
+			t.Errorf("under a notes heading: ambiguous = %+v, want none", w)
+		}
+	})
+	// Outside a notes context a pair is a cross-reference: plain links,
+	// nothing to report.
+	t.Run("a pair outside a notes context", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, `<p>См.<sup><a id="x" href="ch2.xhtml#y">1</a></sup></p>`},
+			srcDoc{"OEBPS/ch2.xhtml", `<h1>Глава</h1><p>Там<sup><a id="y" href="ch1.xhtml#x">1</a></sup></p>`})
+		r.assertNotes(t)
+		if w := warnings(&r.rep, WarnAmbiguousNoteLink); len(w) != 0 {
+			t.Errorf("ambiguous = %+v, want none", w)
+		}
+	})
+}
+
+// TestNotesContextAcrossSplitDocuments: some converters put each note in a
+// document of its own and only the first carries the notes heading; the
+// context runs on through the documents without a heading right after it
+// and stops at the first one with a heading.
+func TestNotesContextAcrossSplitDocuments(t *testing.T) {
+	ref := func(doc, id, label string) string {
+		return `<sup><a id="back_` + id + `" href="` + doc + `#` + id + `">` + label + `</a></sup>`
+	}
+	note := func(id, back, text string) string {
+		return `<dl id="` + id + `" class="footnote"><dt>[<a href="ch1.xhtml#back_` + id + `">←` + back + `</a>]</dt>` +
+			`<dd><p>` + text + `</p></dd></dl>`
+	}
+	r := readNotes(t,
+		srcDoc{ch1Path, `<p>Раз` + ref("n1.xhtml", "note_1", "1") + ` два` + ref("n2.xhtml", "note_2", "2") +
+			` три` + ref("n4.xhtml", "note_4", "4") + `.</p>`},
+		srcDoc{"OEBPS/n1.xhtml", `<h1>Notes</h1>` + note("note_1", "1", "Первая.")},
+		srcDoc{"OEBPS/n2.xhtml", note("note_2", "2", "Вторая.")},
+		srcDoc{"OEBPS/n3.xhtml", `<h1>Послесловие</h1><p>Текст.</p>`},
+		srcDoc{"OEBPS/n4.xhtml", note("note_4", "4", "Четвёртая.")})
+	r.assertNotes(t, "section(1){p:Первая.}", "section(2){p:Вторая.}")
+	if w := warnings(&r.rep, WarnAmbiguousNoteLink); len(w) != 1 || w[0].Detail != "OEBPS/n4.xhtml#note_4" {
+		t.Errorf("ambiguous = %+v, want the note after the headed document", w)
+	}
+	// A notes document recognized by its type or a landmark starts the
+	// carry whatever its heading says; the next headed document stops it.
+	for name, o := range map[string]struct {
+		first     string
+		landmarks map[string][]string
+	}{
+		"typed":    {`<section epub:type="endnotes"><h1>К первой главе</h1><p id="x">Первая.</p></section>`, nil},
+		"landmark": {`<h1>К первой главе</h1><p id="x">Первая.</p>`, map[string][]string{"endnotes": {"OEBPS/n1.xhtml"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := readNotesWith(t, notesOpts{landmarks: o.landmarks},
+				srcDoc{ch1Path, `<p>Слово<a href="n1.xhtml#x">[1]</a> ещё<a href="n2.xhtml#y">[2]</a> и<a href="n4.xhtml#z">[3]</a>.</p>`},
+				srcDoc{"OEBPS/n1.xhtml", o.first},
+				srcDoc{"OEBPS/n2.xhtml", `<p id="y">Вторая.</p>`},
+				srcDoc{"OEBPS/n3.xhtml", `<h1>Послесловие</h1><p>Текст.</p>`},
+				srcDoc{"OEBPS/n4.xhtml", `<p id="z">Третья.</p>`})
+			r.assertNotes(t, "section(1){p:Первая.}", "section(2){p:Вторая.}")
+		})
+	}
+	// A document outside the reading order is a notes context of its own;
+	// with an ordinary heading it starts no carry.
+	t.Run("non-linear with a heading", func(t *testing.T) {
+		r := readNotesWith(t, notesOpts{nonLinear: map[string]bool{"OEBPS/n1.xhtml": true}},
+			srcDoc{ch1Path, `<p>Слово<a href="n1.xhtml#x">[1]</a> ещё<a href="n2.xhtml#y">[2]</a>.</p>`},
+			srcDoc{"OEBPS/n1.xhtml", `<h1>Приложение</h1><p id="x">Первая.</p>`},
+			srcDoc{"OEBPS/n2.xhtml", `<p id="y">Вторая.</p>`})
+		r.assertNotes(t, "section(1){p:Первая.}")
+	})
+}
+
+// TestNotesDocumentImageOutsideNotes: the app's EPUB generator writes a
+// notes body's untitled image section after the notes. An image outside
+// every note keeps the document in the body; in a document marked as notes
+// it is dropped with a report entry.
+func TestNotesDocumentImageOutsideNotes(t *testing.T) {
+	ref := `<p>Слово<a href="notes.xhtml#n1">[1]</a>.</p>`
+	notes := `<h1>Примечания</h1><div class="note" id="n1"><p>Сноска.</p></div><div><img src="i.png" alt=""/></div>`
+	r := readNotes(t, srcDoc{ch1Path, ref}, srcDoc{notesPath, notes})
+	if r.ix.IsNotesDocument(notesPath) {
+		t.Errorf("a document with an image outside its notes is a notes document")
+	}
+	r.assertNotes(t, "section(1){p:Сноска.}")
+	t.Run("marked notes document", func(t *testing.T) {
+		r := readNotes(t, srcDoc{ch1Path, ref}, srcDoc{notesPath, `<section epub:type="endnotes">` + notes + `</section>`})
+		if !r.ix.IsNotesDocument(notesPath) {
+			t.Fatalf("a marked notes document is not one")
+		}
+		var images int
+		for _, d := range r.rep.Dropped {
+			if d.Kind == DropImage && d.Path == notesPath {
+				images++
+			}
+		}
+		if images != 1 {
+			t.Errorf("dropped = %+v, want the image", r.rep.Dropped)
+		}
+	})
 }

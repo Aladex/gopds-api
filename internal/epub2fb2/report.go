@@ -50,9 +50,14 @@ const (
 	DropContentsPage = "contents_page"
 	DropImage        = "image"
 	DropBacklink     = "backlink"
+	// DropCoverPage is the spine document that became the coverpage.
+	DropCoverPage = "cover_page"
 	// DropUnreferencedNote is the text of a notes document outside every
 	// note a link points at.
 	DropUnreferencedNote = "unreferenced_note"
+	// DropNoteNumber is a note's opening paragraph that only repeats
+	// the label its title already carries.
+	DropNoteNumber = "note_number"
 )
 
 // Warning codes.
@@ -81,6 +86,9 @@ const (
 	WarnDateDropped          = "date_dropped"
 	WarnSkippedItemref       = "skipped_itemref"
 	WarnTextMissing          = "text_missing"
+	// WarnGuessedNote is a note that rests on a guess: a bare superscript
+	// link, or text read on from an inline anchor.
+	WarnGuessedNote = "guessed_note"
 )
 
 // reportBuilder collects dropped items and warnings in the order the
@@ -88,6 +96,18 @@ const (
 type reportBuilder struct {
 	dropped  []Dropped
 	warnings []Warning
+	// droppedTokens are the words of the dropped text, which the coverage
+	// check does not look for in the book.
+	droppedTokens []string
+	// generatedTokens are the words of text the converter made up, such
+	// as a note's title: they prove no source word kept.
+	generatedTokens []string
+}
+
+// generated records text the converter wrote that no source text holds in
+// that place.
+func (rb *reportBuilder) generated(text string) {
+	rb.generatedTokens = append(rb.generatedTokens, wordTokens(text)...)
 }
 
 func (rb *reportBuilder) warn(code, path, sectionID, detail string) {
@@ -96,6 +116,13 @@ func (rb *reportBuilder) warn(code, path, sectionID, detail string) {
 
 func (rb *reportBuilder) drop(kind, path string, words int, reason string) {
 	rb.dropped = append(rb.dropped, Dropped{Kind: kind, Path: path, Words: words, Reason: reason})
+}
+
+// dropText records a drop of text: its words are left out of the
+// coverage check.
+func (rb *reportBuilder) dropText(kind, path, text string, words int, reason string) {
+	rb.drop(kind, path, words, reason)
+	rb.droppedTokens = append(rb.droppedTokens, wordTokens(text)...)
 }
 
 // report returns what was collected; lists are empty rather than nil, so

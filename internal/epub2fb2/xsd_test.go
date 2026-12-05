@@ -3,6 +3,8 @@ package epub2fb2
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,14 +21,28 @@ var xsdPath = filepath.Join("testdata", "xsd", "FictionBook.xsd")
 // workflow installs it, so the schema gate can never go quiet there.
 func validateXSD(t testing.TB, fb2 []byte) {
 	t.Helper()
-	bin, err := exec.LookPath("xmllint")
-	if err != nil {
+	if _, err := exec.LookPath("xmllint"); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatal("xmllint is not installed; CI must install libxml2-utils")
 		}
 		t.Skip("xmllint is not installed; schema validation skipped")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := xsdCheck(fb2); err != nil {
+		t.Fatalf("FB2 is not valid against FictionBook 2.0 XSD: %v\n--- document ---\n%s", err, clip(fb2, 4000))
+	}
+}
+
+// errNoXmllint is xsdCheck's answer when xmllint is not installed.
+var errNoXmllint = errors.New("xmllint is not installed")
+
+// xsdCheck validates fb2 against the schema and returns xmllint's
+// complaint, for runs that record failures instead of stopping.
+func xsdCheck(fb2 []byte) error {
+	bin, err := exec.LookPath("xmllint")
+	if err != nil {
+		return errNoXmllint
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	// --nonet keeps xmllint from fetching anything; the schema imports are
 	// all local files next to FictionBook.xsd.
@@ -36,8 +52,9 @@ func validateXSD(t testing.TB, fb2 []byte) {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("FB2 is not valid against FictionBook 2.0 XSD: %v\n%s\n--- document ---\n%s", err, out.String(), clip(fb2, 4000))
+		return fmt.Errorf("%w: %s", err, clip(out.Bytes(), 2000))
 	}
+	return nil
 }
 
 // clip shortens a document for a failure message.

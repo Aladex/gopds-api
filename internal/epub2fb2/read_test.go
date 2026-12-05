@@ -73,6 +73,12 @@ func TestReadDocumentBlocks(t *testing.T) {
 			[]string{"cite{p:цитата|author:Автор}"}},
 		{"cite-generator", `<p class="cite">раз</p><p class="cite">два</p><p class="text-author">Автор</p><p>дальше</p>`,
 			[]string{"cite{p:раз;p:два|author:Автор}", "p:дальше"}},
+		// The generator writes an FB2 cite holding only an author line as a
+		// lone text-author paragraph.
+		{"lone-text-author", `<p>Предисловие.</p><p class="text-author">Автор</p><p class="text-author">Город</p><p>дальше</p>`,
+			[]string{"p:Предисловие.", "cite{|author:Автор;Город}", "p:дальше"}},
+		{"text-author-after-wrapped-quote", `<div><blockquote><p>цитата</p></blockquote></div><p class="text-author">Автор</p>`,
+			[]string{"cite{p:цитата|author:Автор}"}},
 		{"epigraph-class", `<div class="epigraph"><p>Эпиграф.</p><p class="text-author">Пушкин</p></div>`,
 			[]string{"epigraph{p:Эпиграф.|author:Пушкин}"}},
 		{"epigraph-epubtype", `<blockquote epub:type="epigraph"><p>Эпиграф.</p></blockquote><p class="text-author">Пушкин</p>`,
@@ -128,6 +134,23 @@ func TestReadDocumentBlocks(t *testing.T) {
 				t.Errorf("flow\n got %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// TestReadEmptyLineClass: an element of an empty-line class is an empty
+// line only when it holds nothing; one with text keeps its text.
+func TestReadEmptyLineClass(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`<p class="empty-line"></p>`, "empty"},
+		{`<p class="empty-line">&#160;</p>`, "empty"},
+		{`<p class="empty-line">Потерянное</p>`, "p:Потерянное"},
+		{`<div class="empty-line"><p>Абзац</p></div>`, "p:Абзац"},
+		{`<p class="empty-line"><img src="img/a.png"/></p>`, "image:#img1.png"},
+	} {
+		f := readBody(t, newTestContext(t), c.body)
+		if got := dumpFlow(&f); !reflect.DeepEqual(got, []string{c.want}) {
+			t.Errorf("%s: flow %q, want %q", c.body, got, c.want)
+		}
 	}
 }
 
@@ -370,6 +393,25 @@ func TestReadDocumentSubfolder(t *testing.T) {
 	}
 }
 
+// intrawordMarkup sets parts of words in other faces: the words stay
+// whole.
+const intrawordMarkup = `<p>anti<em>matter</em> inter<strong>national</strong></p>`
+
+// TestOrderedOracleJoinsInlineText: the oracles of the ordered check read
+// words across inline markup, the way a reader sees them, and part them
+// only at blocks and line breaks.
+func TestOrderedOracleJoinsInlineText(t *testing.T) {
+	if got, want := sourceWords(t, intrawordMarkup+`<p>one<br/>two</p><p>three</p>`),
+		[]string{"antimatter", "international", "one", "two", "three"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sourceWords = %q, want %q", got, want)
+	}
+	fb2 := []byte(`<FictionBook><body><section><p>anti<emphasis>matter</emphasis> inter<strong>national</strong></p>` +
+		`<p>one</p><p>two</p></section></body><body name="notes"><section><p>note</p></section></body></FictionBook>`)
+	if got, want := fb2BodyWords(t, fb2), []string{"antimatter", "international", "one", "two"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fb2BodyWords = %q, want %q", got, want)
+	}
+}
+
 // TestReadDocumentWritesInOrder reads a document with every block kind,
 // writes it, and compares the words of the written main body, in the order
 // the XML holds them, with the source's words in their order. It looks at
@@ -378,7 +420,8 @@ func TestReadDocumentWritesInOrder(t *testing.T) {
 	body := readerShowcase +
 		`<div class="poem"><p class="epigraph">Эпиграф стиха</p><p class="text-author">Пушкин</p><p>Строка стиха</p></div>` +
 		`<div class="poem"><p class="date">Весной</p><p>Первый стих</p></div>` +
-		`<div class="poem"><p>Раз</p><p class="text-author">Не конец</p><p>Два</p><p class="text-author">Автор стиха</p></div>`
+		`<div class="poem"><p>Раз</p><p class="text-author">Не конец</p><p>Два</p><p class="text-author">Автор стиха</p></div>` +
+		intrawordMarkup
 	rc := newTestContext(t)
 	f := readBody(t, rc, body)
 	b := minimalBook()
@@ -391,17 +434,24 @@ func TestReadDocumentWritesInOrder(t *testing.T) {
 	}
 }
 
+// fb2InlineElements are the FB2 elements inside a line of text; every
+// other element starts or ends one. The list is the oracle's own, not the
+// writer's.
+var fb2InlineElements = fieldSet("strong emphasis strikethrough sup sub code a style")
+
 // fb2BodyWords returns the words of the first body of an FB2 document in
-// the order its XML holds them.
+// the order its XML holds them. Text is joined across inline elements and
+// parted at every other element, so a word split by markup stays one word
+// and a space the writer adds inside a word shows.
 func fb2BodyWords(t *testing.T, fb2 []byte) []string {
 	t.Helper()
 	dec := xml.NewDecoder(bytes.NewReader(fb2))
-	var words []string
+	var text strings.Builder
 	depth, bodies := 0, 0
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
-			return words
+			return wordTokens(text.String())
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -413,17 +463,23 @@ func fb2BodyWords(t *testing.T, fb2 []byte) []string {
 			}
 			if bodies == 1 {
 				depth++
+				if !fb2InlineElements[tok.Name.Local] {
+					text.WriteByte(' ')
+				}
 			}
 		case xml.EndElement:
 			if bodies == 1 {
 				depth--
+				if !fb2InlineElements[tok.Name.Local] {
+					text.WriteByte(' ')
+				}
 				if depth == 0 {
 					bodies++
 				}
 			}
 		case xml.CharData:
 			if bodies == 1 && depth > 0 {
-				words = append(words, wordTokens(string(tok))...)
+				text.Write(tok)
 			}
 		}
 	}
@@ -477,25 +533,48 @@ func TestReadDocumentWritesValidFB2(t *testing.T) {
 	}
 }
 
-// sourceWords returns the words of the text nodes of body markup.
+// htmlLineElements are the HTML elements that start or end a line of
+// text, and br; text is joined across every other element. The list is the
+// oracle's own, not the reader's.
+var htmlLineElements = fieldSet("p div h1 h2 h3 h4 h5 h6 blockquote ul ol li dl dt dd table tr td th pre hr br " +
+	"figure figcaption section aside body")
+
+// fieldSet is the set of the space-separated names in s.
+func fieldSet(s string) map[string]bool {
+	set := map[string]bool{}
+	for _, f := range strings.Fields(s) {
+		set[f] = true
+	}
+	return set
+}
+
+// sourceWords returns the words of body markup as a reader sees them:
+// text joined across inline markup, parted at blocks and line breaks.
 func sourceWords(t *testing.T, body string) []string {
 	t.Helper()
 	root, err := html.Parse(bytes.NewReader([]byte("<body>" + body + "</body>")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var words []string
+	var text strings.Builder
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
+		line := n.Type == html.ElementNode && htmlLineElements[n.Data]
+		if line {
+			text.WriteByte(' ')
+		}
 		if n.Type == html.TextNode {
-			words = append(words, wordTokens(n.Data)...)
+			text.WriteString(n.Data)
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)
 		}
+		if line {
+			text.WriteByte(' ')
+		}
 	}
 	walk(root)
-	return words
+	return wordTokens(text.String())
 }
 
 // collectFB2Text appends the titles and paragraph texts of a parsed section

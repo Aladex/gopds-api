@@ -51,6 +51,10 @@ type heading struct {
 	Level int
 	Title *Title
 	Part  bool
+	// Words and LinkWords are the source words of the heading, and those
+	// of them inside links into the book, as the document's counts hold
+	// them.
+	Words, LinkWords int
 }
 
 // flowItem is one step of a document's flow: a heading or a block. Anchors
@@ -105,7 +109,7 @@ func readTree(path string, root *html.Node, rc *readContext) (docFlow, error) {
 		rc.Notes = noNotes{}
 	}
 	rd := newReader(path, rc, root)
-	body := findElement(root, "body")
+	body := findBody(root)
 	fs := &flowSink{rd: rd}
 	if body != nil {
 		rd.pushID(body)
@@ -122,11 +126,11 @@ func readTree(path string, root *html.Node, rc *readContext) (docFlow, error) {
 	return f, nil
 }
 
-// findElement returns the first element named name, in document order.
-func findElement(root *html.Node, name string) *html.Node {
+// findBody returns the document's body element.
+func findBody(root *html.Node) *html.Node {
 	var found *html.Node
 	walkElements(root, func(n *html.Node) bool {
-		if found == nil && n.Data == name {
+		if found == nil && n.Data == elBody {
 			found = n
 		}
 		return found == nil

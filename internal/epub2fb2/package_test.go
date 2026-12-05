@@ -122,7 +122,8 @@ func TestOpenPackageEPUB2(t *testing.T) {
 <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
 </manifest>
 <spine toc="ncx"><itemref idref="toc"/><itemref idref="ch1"/><itemref idref="ch2"/></spine>
-<guide><reference type="toc" title="Содержание" href="toc.xhtml"/></guide>
+<guide><reference type="toc" title="Содержание" href="toc.xhtml#top"/>
+<reference type="title-page" href="ch1.xhtml#title"/></guide>
 </package>`)
 	files["OEBPS/toc.ncx"] = []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/>
@@ -149,7 +150,12 @@ func TestOpenPackageEPUB2(t *testing.T) {
 	if p.CoverImagePath != "OEBPS/cover.jpeg" {
 		t.Errorf("cover = %q", p.CoverImagePath)
 	}
+	// A front-matter landmark keeps its fragment, which bounds the part it
+	// names; the others name the document.
 	if got := p.Landmarks["toc"]; !reflect.DeepEqual(got, []string{"OEBPS/toc.xhtml"}) {
+		t.Errorf("landmarks = %v", p.Landmarks)
+	}
+	if got := p.Landmarks[landmarkTitlePage3]; !reflect.DeepEqual(got, []string{"OEBPS/ch1.xhtml#title"}) {
 		t.Errorf("landmarks = %v", p.Landmarks)
 	}
 	if p.NavPath != "" {

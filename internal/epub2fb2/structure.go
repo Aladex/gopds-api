@@ -28,6 +28,12 @@ const (
 	reasonNavDocument          = "nav document"
 )
 
+// Reasons a document becomes the coverpage.
+const (
+	reasonOPFCover       = "holds the OPF cover image"
+	reasonFirstImagePage = "first page holds one image"
+)
+
 // landmarkNavDoc is the landmarks key under which the package records its
 // navigation document.
 const landmarkNavDoc = "nav"
@@ -49,7 +55,7 @@ func contentsReason(d *docFlow, landmarks map[string][]string) string {
 		return reasonNavDocument
 	case slices.Contains(landmarks["toc"], d.Path):
 		return reasonLandmarkTOC
-	case linkHeavy(d) && isContentsHeading(firstHeading(d.Items)):
+	case contentsHeadingLinks(d):
 		return reasonContentsHeadingLinks
 	}
 	return ""
@@ -67,6 +73,24 @@ func possibleContentsPage(d *docFlow, landmarks map[string][]string) bool {
 	return linkHeavy(d) && contentsReason(d, landmarks) == ""
 }
 
+// contentsHeadingLinks reports whether a document has a contents heading
+// and almost all of its other words are inside links into the book. The
+// heading's own words, and its own link words, are left out of both sides
+// of the share: a short contents page holds little but the heading and a
+// few one-word links.
+func contentsHeadingLinks(d *docFlow) bool {
+	found := false
+	words, links := d.Words, d.InternalLinkWords
+	for _, it := range d.Items {
+		if it.Heading != nil && isContentsHeading(nodeText(it.Heading.Title)) {
+			found = true
+			words -= it.Heading.Words
+			links -= it.Heading.LinkWords
+		}
+	}
+	return found && words > 0 && float64(links) >= contentsLinkShare*float64(words)
+}
+
 // contentsHeadings are the headings of a contents page, lower-cased.
 var contentsHeadings = []string{"содержание", "оглавление", "contents", "table of contents"}
 
@@ -81,6 +105,13 @@ func isContentsHeading(text string) bool {
 // holds the chapters after it. A book with no headings takes its titles
 // from the table of contents.
 func buildBody(docs []docFlow, toc []tocEntry, landmarks map[string][]string, coverPath string, rep *reportBuilder) bodyResult {
+	return buildBodyFor(docs, toc, landmarks, coverPath, nil, rep)
+}
+
+// buildBodyFor is buildBody for a book whose title and author names are
+// titleWords: a leading page of those words alone is its title page.
+func buildBodyFor(docs []docFlow, toc []tocEntry, landmarks map[string][]string, coverPath string,
+	titleWords map[string]bool, rep *reportBuilder) bodyResult {
 	res := bodyResult{CoverPath: coverPath}
 	var linear, appended []docFlow
 	for _, d := range selectDocs(docs, landmarks, &res, rep) {
@@ -93,7 +124,7 @@ func buildBody(docs []docFlow, toc []tocEntry, landmarks map[string][]string, co
 	ordered := slices.Concat(linear, appended)
 	if !hasHeadings(ordered) && len(toc) > 0 {
 		var n int
-		ordered, n = tocHeadings(ordered, toc)
+		ordered, n = tocHeadings(ordered, toc, rep)
 		if n > 0 {
 			rep.warn(WarnTOCTitles, "", "", fmt.Sprintf("%d section titles from the table of contents", n))
 		}
@@ -101,12 +132,9 @@ func buildBody(docs []docFlow, toc []tocEntry, landmarks map[string][]string, co
 
 	b := &treeBuilder{rank: headingRanks(ordered)}
 	parts := partHeadings(ordered, b.rank)
-	docTop := make([]int, len(ordered))
-	for i, d := range ordered {
-		if !d.Linear {
-			b.stack = nil
-		}
-		docTop[i] = b.doc(d.Items, parts)
+	front := frontMatter(ordered, landmarks, titleWords)
+	spans, frontSpans := b.docs(ordered, parts, front)
+	for _, d := range ordered {
 		if res.FirstHeading == "" {
 			res.FirstHeading = firstHeading(d.Items)
 		}
@@ -115,10 +143,10 @@ func buildBody(docs []docFlow, toc []tocEntry, landmarks map[string][]string, co
 		s.ID = fmt.Sprintf("sec-%d", i+1)
 	}
 	res.Sections = b.roots
-	flagMatter(ordered, docTop, b.roots, landmarks, rep)
+	flagMatter(ordered, spans, b.roots, front, frontSpans, rep)
 	for i := range ordered {
 		if d := &ordered[i]; possibleContentsPage(d, landmarks) {
-			rep.warn(WarnPossibleContentsPage, d.Path, sectionOf(docTop, b.roots, i),
+			rep.warn(WarnPossibleContentsPage, d.Path, sectionOf(spans, b.roots, i),
 				fmt.Sprintf("%d of %d words in links into the book", d.InternalLinkWords, d.Words))
 		}
 	}
@@ -134,11 +162,16 @@ func selectDocs(docs []docFlow, landmarks map[string][]string, res *bodyResult, 
 	for i, d := range docs {
 		if !sawText && d.ImageOnly != "" &&
 			(d.ImageOnly == res.CoverPath || (res.CoverPath == "" && i == 0)) {
+			reason := reasonOPFCover
+			if res.CoverPath == "" {
+				reason = reasonFirstImagePage
+			}
+			rep.drop(DropCoverPage, d.Path, 0, reason)
 			res.CoverPath = d.ImageOnly
 			continue
 		}
 		if reason := contentsReason(&d, landmarks); reason != "" {
-			rep.drop(DropContentsPage, d.Path, d.Words, reason)
+			rep.dropText(DropContentsPage, d.Path, docText(&d), d.Words, reason)
 			continue
 		}
 		sawText = sawText || d.Words > 0
@@ -170,8 +203,9 @@ func firstHeading(items []flowItem) string {
 // tocHeadings puts the table of contents' titles into the flows as
 // headings, at the start of the documents and at the anchors they point
 // at; the depth is the level. Entries whose target is not in the flows are
-// left out. The flows passed in are not changed.
-func tocHeadings(docs []docFlow, toc []tocEntry) (out []docFlow, titles int) {
+// left out. The flows passed in are not changed. The titles are recorded
+// as generated text.
+func tocHeadings(docs []docFlow, toc []tocEntry, rep *reportBuilder) (out []docFlow, titles int) {
 	type pos struct{ doc, item int }
 	at := map[pos][]*heading{}
 	byPath := map[string]int{}
@@ -191,6 +225,7 @@ func tocHeadings(docs []docFlow, toc []tocEntry) (out []docFlow, titles int) {
 			}
 		}
 		title := &Title{Paragraphs: []*Paragraph{{Inline: []Inline{{Kind: InlineText, Text: collapse(e.Title)}}}}}
+		rep.generated(e.Title)
 		at[p] = append(at[p], &heading{Level: max(e.Depth, 1), Title: title})
 		titles++
 	}
@@ -244,13 +279,21 @@ func headingRanks(docs []docFlow) map[int]int {
 	return rank
 }
 
-// partHeadings returns the headings that open a part: those marked as a
-// part, and a top-rank heading alone in its document (with no text) when
-// the next document starts with a heading of the same rank or lower.
+// partHeadings returns the headings that open a part over chapters of
+// their own rank: those marked as a part, and a top-rank heading alone in
+// its document (with no text) when the next document starts with a
+// heading; either only when the next heading has the part's rank. A part
+// whose next heading ranks lower holds its chapters by rank already; taking
+// it as a part would also make it hold the later headings of its own rank,
+// an epilogue after the last part.
 func partHeadings(docs []docFlow, rank map[int]int) map[*heading]bool {
 	parts := map[*heading]bool{}
+	var order []*heading
 	for i, d := range docs {
 		for _, it := range d.Items {
+			if it.Heading != nil {
+				order = append(order, it.Heading)
+			}
 			if it.Heading != nil && it.Heading.Part {
 				parts[it.Heading] = true
 			}
@@ -259,8 +302,13 @@ func partHeadings(docs []docFlow, rank map[int]int) map[*heading]bool {
 		if h == nil || rank[h.Level] != 1 || i+1 >= len(docs) || docs[i+1].Linear != d.Linear {
 			continue
 		}
-		if next := leadingHeading(docs[i+1].Items); next != nil && rank[next.Level] >= rank[h.Level] {
+		if leadingHeading(docs[i+1].Items) != nil {
 			parts[h] = true
+		}
+	}
+	for i, h := range order {
+		if parts[h] && i+1 < len(order) && rank[order[i+1].Level] != rank[h.Level] {
+			delete(parts, h)
 		}
 	}
 	return parts
@@ -318,10 +366,66 @@ type openSection struct {
 	s   *Section
 }
 
-// doc adds a document's flow items and returns the index of the top-level
-// section its content starts in, or -1 when it adds nothing.
-func (b *treeBuilder) doc(items []flowItem, parts map[*heading]bool) int {
-	top := -1
+// docSpan holds the indexes of the first and last top-level sections a
+// document's content lies in; both are -1 when it adds nothing.
+type docSpan struct {
+	first, last int
+}
+
+// docs adds the documents in order and returns the top-level sections
+// each one's content lies in, and those of each one's front matter.
+func (b *treeBuilder) docs(ordered []docFlow, parts map[*heading]bool,
+	front map[int]frontPart) (spans []docSpan, frontSpans map[int]docSpan) {
+	spans = make([]docSpan, len(ordered))
+	frontSpans = map[int]docSpan{}
+	for i, d := range ordered {
+		if !d.Linear {
+			b.stack = nil
+		}
+		part, ok := front[i]
+		switch {
+		case !ok:
+			spans[i] = b.doc(d.Items, parts)
+		case part.whole(len(d.Items)):
+			spans[i] = b.doc(d.Items, parts)
+			frontSpans[i] = spans[i]
+		default:
+			// A part of a document is front matter: it is a section, or
+			// sections, of its own, apart from the text around it.
+			before := b.doc(d.Items[:part.from], parts)
+			b.stack = nil
+			frontSpans[i] = b.doc(d.Items[part.from:part.to], parts)
+			b.stack = nil
+			spans[i] = joinSpans(before, frontSpans[i], b.doc(d.Items[part.to:], parts))
+		}
+		// A front-matter page holds no later text: the next document's
+		// untitled text is the book's, not the title page's.
+		if ok {
+			b.stack = nil
+		}
+	}
+	return spans, frontSpans
+}
+
+// joinSpans is the span of consecutive spans, some of them maybe empty.
+func joinSpans(spans ...docSpan) docSpan {
+	out := docSpan{first: -1, last: -1}
+	for _, s := range spans {
+		if s.first < 0 {
+			continue
+		}
+		if out.first < 0 {
+			out.first = s.first
+		}
+		out.last = s.last
+	}
+	return out
+}
+
+// doc adds a document's flow items and returns the top-level sections its
+// content lies in.
+func (b *treeBuilder) doc(items []flowItem, parts map[*heading]bool) docSpan {
+	span := docSpan{first: -1, last: -1}
 	for _, it := range items {
 		switch {
 		case it.Heading != nil:
@@ -335,14 +439,16 @@ func (b *treeBuilder) doc(items []flowItem, parts map[*heading]bool) int {
 		default:
 			continue
 		}
-		if top < 0 {
-			top = len(b.roots) - 1
-			if len(b.stack) > 0 {
-				top = b.rootOf()
-			}
+		top := len(b.roots) - 1
+		if len(b.stack) > 0 {
+			top = b.rootOf()
 		}
+		if span.first < 0 {
+			span.first = top
+		}
+		span.last = top
 	}
-	return top
+	return span
 }
 
 // rootOf is the index of the top-level section now open.
