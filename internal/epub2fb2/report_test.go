@@ -19,13 +19,13 @@ func TestReportBuilderJSON(t *testing.T) {
 
 	rb := &reportBuilder{}
 	rb.drop(DropContentsPage, "OEBPS/toc.xhtml", 42, "contents page")
-	rb.warn(WarnFrontMatter, "OEBPS/imprint.xhtml", "sec-1", "imprint")
+	rb.warn(WarnFrontMatter, "OEBPS/imprint.xhtml", "sec-1", "isbn")
 	r := rb.report()
 	wantDrop := Dropped{Kind: DropContentsPage, Path: "OEBPS/toc.xhtml", Words: 42, Reason: "contents page"}
 	if len(r.Dropped) != 1 || r.Dropped[0] != wantDrop {
 		t.Errorf("dropped = %+v", r.Dropped)
 	}
-	wantWarn := Warning{Code: WarnFrontMatter, Path: "OEBPS/imprint.xhtml", SectionID: "sec-1", Detail: "imprint"}
+	wantWarn := Warning{Code: WarnFrontMatter, Path: "OEBPS/imprint.xhtml", SectionID: "sec-1", Detail: "isbn"}
 	if len(r.Warnings) != 1 || r.Warnings[0] != wantWarn {
 		t.Errorf("warnings = %+v", r.Warnings)
 	}

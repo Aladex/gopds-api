@@ -99,6 +99,9 @@ func TestOpenPackageEPUB3(t *testing.T) {
 	if got := p.Landmarks["bodymatter"]; !reflect.DeepEqual(got, []string{"OEBPS/ch1.xhtml"}) {
 		t.Errorf("landmarks = %v", p.Landmarks)
 	}
+	if got := p.Landmarks[landmarkNavDoc]; !reflect.DeepEqual(got, []string{"OEBPS/nav.xhtml"}) {
+		t.Errorf("nav landmark = %v", got)
+	}
 }
 
 func TestOpenPackageEPUB2(t *testing.T) {
@@ -453,6 +456,121 @@ func TestOpenPackageDRM(t *testing.T) {
 	}
 }
 
+// TestOpenPackageCaseAliases: a name that reaches an entry only through
+// the case-insensitive lookup is the entry it reaches. Obfuscation, spine
+// membership and media types are all decided for that entry, so no
+// spelling of a chapter's name passes it off as a font.
+func TestOpenPackageCaseAliases(t *testing.T) {
+	idpf := method(algIDPFFontObfuscation)
+	// chapterAsOTF is minimalEPUB3 with its chapter stored as OEBPS/ch1.otf,
+	// listed under href and declared XHTML.
+	chapterAsOTF := func(t *testing.T, href string) map[string][]byte {
+		files := minimalEPUB3(t, "<p>x</p>")
+		files["OEBPS/ch1.otf"] = files["OEBPS/ch1.xhtml"]
+		delete(files, "OEBPS/ch1.xhtml")
+		withOPF(files, strings.ReplaceAll(string(files["OEBPS/content.opf"]), `href="ch1.xhtml"`, `href="`+href+`"`))
+		return files
+	}
+	refused := map[string]func(t *testing.T) map[string][]byte{
+		// The reviewer's case: the reference spells the spine chapter in
+		// capitals.
+		"reference alias of a spine chapter": func(t *testing.T) map[string][]byte {
+			files := chapterAsOTF(t, "ch1.otf")
+			files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/CH1.OTF"))
+			return files
+		},
+		// The manifest spells the spine chapter in capitals, the reference
+		// names the entry exactly.
+		"manifest alias of a spine chapter": func(t *testing.T) map[string][]byte {
+			files := chapterAsOTF(t, "CH1.OTF")
+			files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/ch1.otf"))
+			return files
+		},
+		"manifest alias declaring an image": func(t *testing.T) map[string][]byte {
+			files := minimalEPUB3(t, "<p>x</p>")
+			files["OEBPS/img.otf"] = []byte("image")
+			withOPF(files, strings.Replace(string(files["OEBPS/content.opf"]), "</manifest>",
+				`<item id="i" href="IMG.OTF" media-type="image/png"/></manifest>`, 1))
+			files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/img.otf"))
+			return files
+		},
+		// Two manifest items reach one entry: a font and a chapter. The
+		// entry is a font only if every item says so.
+		"two items for one entry": func(t *testing.T) map[string][]byte {
+			files := minimalEPUB3(t, "<p>x</p>")
+			files["OEBPS/a.otf"] = []byte("font")
+			withOPF(files, strings.Replace(string(files["OEBPS/content.opf"]), "</manifest>",
+				`<item id="f" href="a.otf" media-type="font/otf"/>`+
+					`<item id="x" href="A.OTF" media-type="application/xhtml+xml"/></manifest>`, 1))
+			files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/a.otf"))
+			return files
+		},
+		"two items for one entry, the font last": func(t *testing.T) map[string][]byte {
+			files := minimalEPUB3(t, "<p>x</p>")
+			files["OEBPS/a.otf"] = []byte("font")
+			withOPF(files, strings.Replace(string(files["OEBPS/content.opf"]), "</manifest>",
+				`<item id="x" href="A.OTF" media-type="application/xhtml+xml"/>`+
+					`<item id="f" href="a.otf" media-type="font/otf"/></manifest>`, 1))
+			files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/a.otf"))
+			return files
+		},
+	}
+	for name, build := range refused {
+		t.Run(name, func(t *testing.T) {
+			p, err := openBytes(buildEPUB(t, build(t)), DefaultLimits())
+			if !errors.Is(err, ErrDRM) {
+				if p != nil {
+					t.Logf("spine %+v, obfuscated %v", p.Spine, p.obfuscated)
+				}
+				t.Fatalf("err = %v, want ErrDRM", err)
+			}
+		})
+	}
+
+	t.Run("a font reached through an alias stays allowed", func(t *testing.T) {
+		files := minimalEPUB3(t, "<p>x</p>")
+		files["OEBPS/fonts/a.otf"] = []byte("font")
+		withOPF(files, strings.Replace(string(files["OEBPS/content.opf"]), "</manifest>",
+			`<item id="f" href="Fonts/A.otf" media-type="font/otf"/></manifest>`, 1))
+		files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/FONTS/A.OTF"))
+		p, err := openBytes(buildEPUB(t, files), DefaultLimits())
+		if err != nil {
+			t.Fatalf("err = %v, want none", err)
+		}
+		if !reflect.DeepEqual(p.obfuscated, []string{"OEBPS/fonts/a.otf"}) {
+			t.Errorf("obfuscated = %q, want the entry's own name", p.obfuscated)
+		}
+	})
+	// Two entries that differ only in case are two resources: the font is
+	// obfuscated, the chapter next to it is not.
+	t.Run("entries differing only in case stay apart", func(t *testing.T) {
+		files := chapterAsOTF(t, "ch1.otf")
+		files["OEBPS/CH1.OTF"] = []byte("font")
+		withOPF(files, strings.Replace(string(files["OEBPS/content.opf"]), "</manifest>",
+			`<item id="f" href="CH1.OTF" media-type="font/otf"/></manifest>`, 1))
+		files["META-INF/encryption.xml"] = encryptionXML(encrypted(idpf, "OEBPS/CH1.OTF"))
+		p, err := openBytes(buildEPUB(t, files), DefaultLimits())
+		if err != nil {
+			t.Fatalf("err = %v, want none", err)
+		}
+		if got := p.Spine; len(got) != 1 || got[0].Path != "OEBPS/ch1.otf" || got[0].MediaType != "application/xhtml+xml" {
+			t.Errorf("spine = %+v", got)
+		}
+		if !reflect.DeepEqual(p.obfuscated, []string{"OEBPS/CH1.OTF"}) {
+			t.Errorf("obfuscated = %q", p.obfuscated)
+		}
+	})
+	t.Run("the spine names the entry", func(t *testing.T) {
+		p, err := openBytes(buildEPUB(t, chapterAsOTF(t, "CH1.OTF")), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Spine; len(got) != 1 || got[0].Path != "OEBPS/ch1.otf" || got[0].MediaType != "application/xhtml+xml" {
+			t.Errorf("spine = %+v, want the entry OEBPS/ch1.otf", got)
+		}
+	})
+}
+
 func TestOpenPackageNotEPUB(t *testing.T) {
 	random := make([]byte, 4096)
 	if _, err := rand.Read(random); err != nil {
@@ -664,4 +782,40 @@ func TestOpenPackageMeta(t *testing.T) {
 	if !found {
 		t.Errorf("identifiers = %+v, want the ISBN", m.Identifiers)
 	}
+}
+
+// TestOpenPackageReferencesNameEntries: every reference the package
+// resolves (TOC, landmarks, guide) names the entry it reaches, the way the
+// manifest and spine do; fragments are kept as written.
+func TestOpenPackageReferencesNameEntries(t *testing.T) {
+	t.Run("nav and guide", func(t *testing.T) {
+		files := minimalEPUB3(t, "<p>x</p>")
+		files["OEBPS/nav.xhtml"] = xhtmlDoc("Оглавление", `<nav epub:type="toc"><ol><li><a href="CH1.XHTML#Part">Глава</a></li></ol></nav>`+
+			`<nav epub:type="landmarks"><ol><li><a epub:type="bodymatter" href="Ch1.xhtml">Текст</a></li></ol></nav>`)
+		withOPF(files, strings.Replace(string(files["OEBPS/content.opf"]), "</spine>",
+			`</spine><guide><reference type="text" href="CH1.xhtml" title="Текст"/></guide>`, 1))
+		p, err := openBytes(buildEPUB(t, files), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.TOC) != 1 || p.TOC[0].Path != "OEBPS/ch1.xhtml" || p.TOC[0].Fragment != "Part" {
+			t.Errorf("toc = %+v", p.TOC)
+		}
+		for _, kind := range []string{"bodymatter", "text"} {
+			if got := p.Landmarks[kind]; !reflect.DeepEqual(got, []string{"OEBPS/ch1.xhtml"}) {
+				t.Errorf("landmark %s = %q", kind, got)
+			}
+		}
+	})
+	t.Run("ncx", func(t *testing.T) {
+		files := minimalEPUB2(t, "<p>x</p>")
+		files["OEBPS/toc.ncx"] = []byte(strings.ReplaceAll(string(files["OEBPS/toc.ncx"]), `src="ch1.xhtml"`, `src="CH1.XHTML"`))
+		p, err := openBytes(buildEPUB(t, files), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.TOC) != 1 || p.TOC[0].Path != "OEBPS/ch1.xhtml" {
+			t.Errorf("toc = %+v", p.TOC)
+		}
+	})
 }

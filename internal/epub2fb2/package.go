@@ -36,9 +36,16 @@ type epubPackage struct {
 	files map[string]*zip.File
 	// folded finds an entry whose name differs only in case from the
 	// href naming it, which tools on case-insensitive systems produce.
-	folded    map[string]*zip.File
+	folded map[string]*zip.File
+	// names holds each entry's own name. Every decision about a resource
+	// is made for the entry an href reaches, under this name, never for
+	// the spelling of the href.
+	names     map[*zip.File]string
 	opfPath   string
 	mediaType map[string]string
+	// declared lists every media type the manifest gives an entry: two
+	// items may reach one entry through differently cased hrefs.
+	declared map[string][]string
 	// obfuscated lists the resources encryption.xml declares as
 	// font-obfuscated.
 	obfuscated []string
@@ -108,7 +115,9 @@ func openPackage(r io.ReaderAt, size int64, lim Limits) (*epubPackage, error) {
 		lim:       lim,
 		files:     make(map[string]*zip.File, len(zr.File)),
 		folded:    make(map[string]*zip.File, len(zr.File)),
+		names:     make(map[*zip.File]string, len(zr.File)),
 		mediaType: map[string]string{},
+		declared:  map[string][]string{},
 		Landmarks: map[string][]string{},
 	}
 	for _, f := range zr.File {
@@ -123,6 +132,7 @@ func openPackage(r io.ReaderAt, size int64, lim Limits) (*epubPackage, error) {
 		// The first entry of a repeated name wins, the way readers pick it.
 		if _, dup := p.files[name]; !dup {
 			p.files[name] = f
+			p.names[f] = name
 		}
 		if _, dup := p.folded[strings.ToLower(name)]; !dup {
 			p.folded[strings.ToLower(name)] = f
@@ -171,11 +181,22 @@ func (p *epubPackage) has(name string) bool {
 	return p.lookup(name) != nil
 }
 
+// lookup finds the entry an href names: the entry of that exact name, or
+// else one whose name differs only in case.
 func (p *epubPackage) lookup(name string) *zip.File {
 	if f, ok := p.files[name]; ok {
 		return f
 	}
 	return p.folded[strings.ToLower(name)]
+}
+
+// entry returns the own name of the entry an href names, or "" when the
+// archive holds none.
+func (p *epubPackage) entry(name string) string {
+	if f := p.lookup(name); f != nil {
+		return p.names[f]
+	}
+	return ""
 }
 
 // readLimited inflates an entry, counting the bytes actually produced
@@ -262,6 +283,24 @@ func resolveRef(base, href string) (target, fragment string, external bool, err 
 	return joined, fragment, false, nil
 }
 
+// entryFunc names the archive entry a path reaches, exact name first, or
+// returns "" when the archive holds none; epubPackage.entry is one.
+type entryFunc func(path string) string
+
+// resolveEntry is resolveRef with the target named as the entry it
+// reaches, so every reference to one resource is one key. A target the
+// archive lacks keeps the href's spelling; the fragment is kept as
+// written: ids are case-sensitive. A nil entry resolves nothing.
+func resolveEntry(base, href string, entry entryFunc) (target, fragment string, external bool, err error) {
+	target, fragment, external, err = resolveRef(base, href)
+	if err == nil && !external && entry != nil {
+		if e := entry(target); e != "" {
+			target = e
+		}
+	}
+	return target, fragment, external, err
+}
+
 // unescape percent-decodes a path or fragment, keeping it as it is when the
 // escapes are broken.
 func unescape(s string) string {
@@ -300,10 +339,10 @@ func (p *epubPackage) checkEncryption() error {
 			return fmt.Errorf("%w: encryption algorithm %q", ErrDRM, r.algorithm)
 		}
 		target, _, external, err := resolveRef("", r.uri)
-		if strings.TrimSpace(r.uri) == "" || err != nil || external || !p.has(target) {
+		if strings.TrimSpace(r.uri) == "" || err != nil || external || p.entry(target) == "" {
 			return fmt.Errorf("%w: obfuscation of %q, which is no resource in the archive", ErrDRM, r.uri)
 		}
-		p.obfuscated = append(p.obfuscated, target)
+		p.obfuscated = append(p.obfuscated, p.entry(target))
 	}
 	return nil
 }
@@ -402,11 +441,25 @@ func (p *epubPackage) checkObfuscatedFonts() error {
 		inSpine[it.Path] = true
 	}
 	for _, target := range p.obfuscated {
-		if inSpine[target] || !isFont(target, p.mediaType[target]) {
+		if inSpine[target] || !declaredFont(target, p.declared[target]) {
 			return fmt.Errorf("%w: %s is obfuscated but is not a font", ErrDRM, target)
 		}
 	}
 	return nil
+}
+
+// declaredFont reports whether an entry is a font by every media type the
+// manifest gives it, or by its extension when it gives none.
+func declaredFont(target string, types []string) bool {
+	if len(types) == 0 {
+		return isFont(target, "")
+	}
+	for _, mt := range types {
+		if !isFont(target, mt) {
+			return false
+		}
+	}
+	return true
 }
 
 // genericMediaType is the type tools give a resource they cannot name;
@@ -513,6 +566,8 @@ func (p *epubPackage) readOPF() error {
 	}
 	if m.navPath != "" && p.has(m.navPath) {
 		p.NavPath = m.navPath
+		// The navigation document is the book's own contents page.
+		p.addLandmark(landmarkNavDoc, m.navPath)
 		if err := p.readNav(m.navPath); err != nil {
 			return err
 		}
@@ -542,8 +597,12 @@ func (p *epubPackage) readManifest(items []opfItem) (manifest, error) {
 		if external || strings.TrimSpace(it.Href) == "" {
 			continue
 		}
+		if e := p.entry(target); e != "" {
+			target = e
+		}
 		m.byID[it.ID] = target
 		p.mediaType[target] = it.MediaType
+		p.declared[target] = append(p.declared[target], it.MediaType)
 		props := strings.Fields(it.Properties)
 		if hasToken(props, "nav") && m.navPath == "" {
 			m.navPath = target
@@ -592,8 +651,8 @@ func (p *epubPackage) readCover(coverID string, byID map[string]string) {
 	}
 	target := byID[coverID]
 	if target == "" {
-		if t, _, external, err := resolveRef(p.opfPath, coverID); err == nil && !external && p.has(t) {
-			target = t
+		if t, _, external, err := resolveRef(p.opfPath, coverID); err == nil && !external {
+			target = p.entry(t)
 		}
 	}
 	if target == "" {
@@ -611,7 +670,7 @@ func (p *epubPackage) readGuide(refs []opfReference) error {
 		if ref.Type == "" {
 			continue
 		}
-		target, _, external, err := resolveRef(p.opfPath, ref.Href)
+		target, _, external, err := resolveEntry(p.opfPath, ref.Href, p.entry)
 		if err != nil {
 			return err
 		}
@@ -688,7 +747,7 @@ func (nr *ncxReader) start(t xml.StartElement) error {
 		if top < 0 || nr.emitted[top] {
 			return nil
 		}
-		target, frag, external, err := resolveRef(nr.path, attrMap(t.Attr)["src"])
+		target, frag, external, err := resolveEntry(nr.path, attrMap(t.Attr)["src"], nr.p.entry)
 		if err != nil {
 			return err
 		}
@@ -813,7 +872,7 @@ func (p *epubPackage) navList(navPath string, list *html.Node, depth int) error 
 				if href == "" {
 					continue
 				}
-				target, frag, external, err := resolveRef(navPath, href)
+				target, frag, external, err := resolveEntry(navPath, href, p.entry)
 				if err != nil {
 					return err
 				}
@@ -832,7 +891,7 @@ func (p *epubPackage) navList(navPath string, list *html.Node, depth int) error 
 
 // navLandmark records one landmarks link under each of its types.
 func (p *epubPackage) navLandmark(navPath string, a *html.Node) error {
-	target, _, external, err := resolveRef(navPath, attr(a, "href"))
+	target, _, external, err := resolveEntry(navPath, attr(a, "href"), p.entry)
 	if err != nil {
 		return err
 	}

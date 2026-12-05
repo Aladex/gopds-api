@@ -47,6 +47,13 @@ func makeCharsetReader(charsetLabel string, input io.Reader) (io.Reader, error) 
 	}
 }
 
+// NewCharsetReader returns a reader that decodes input from the named
+// charset into UTF-8, the way the FB2 body parser decodes declared
+// encodings. An unknown label leaves the input as it is.
+func NewCharsetReader(label string, input io.Reader) (io.Reader, error) {
+	return makeCharsetReader(label, input)
+}
+
 // balanceSectionTags ensures all <section> tags are properly balanced.
 // This is critical for FB2 files where sections define the book structure.
 // It automatically closes unclosed sections and removes orphaned closing tags.

@@ -11,6 +11,75 @@ import (
 	"golang.org/x/net/html"
 )
 
+// HTML element and attribute names the document reader acts on. FB2 uses
+// some of the same names (strong, sup, sub, code, td, th) and the writer
+// shares them.
+const (
+	elDiv        = "div"
+	elBlockquote = "blockquote"
+	elCaption    = "caption"
+	elAside      = "aside"
+	elMain       = "main"
+	elSVG        = "svg"
+	elDir        = "dir"
+	elMenu       = "menu"
+	elCite       = "cite"
+	elImg        = "img"
+	elImage      = "image"
+	elStrong     = "strong"
+	elEm         = "em"
+	elDel        = "del"
+	elSub        = "sub"
+	elSup        = "sup"
+	elCode       = "code"
+	elTD         = "td"
+	elTH         = "th"
+	elDD         = "dd"
+	elDT         = "dt"
+	elNav        = "nav"
+	elP          = "p"
+	elPre        = "pre"
+	elTable      = "table"
+	elHR         = "hr"
+	elA          = "a"
+	elB          = "b"
+	elI          = "i"
+	elS          = "s"
+	elTT         = "tt"
+	elKbd        = "kbd"
+	elSamp       = "samp"
+	elVar        = "var"
+	elDfn        = "dfn"
+	elStrike     = "strike"
+	elTHead      = "thead"
+	elTBody      = "tbody"
+	elTFoot      = "tfoot"
+	elDL         = "dl"
+	elSection    = "section"
+	elBody       = "body"
+	elFigure     = "figure"
+	elFigcaption = "figcaption"
+	elArticle    = "article"
+	elHeader     = "header"
+	elFooter     = "footer"
+	elAddress    = "address"
+	elCenter     = "center"
+	elDetails    = "details"
+	elSummary    = "summary"
+	elFieldset   = "fieldset"
+	elLegend     = "legend"
+	elForm       = "form"
+	elHgroup     = "hgroup"
+	elH1         = "h1"
+	elH2         = "h2"
+	elH3         = "h3"
+	elH4         = "h4"
+	elH5         = "h5"
+	elH6         = "h6"
+	attrID       = "id"
+	attrName     = "name"
+)
+
 // parserStackError is how x/net/html reports its own refusal of a document
 // whose open-element stack passes 512.
 const parserStackError = "open stack of elements"
@@ -78,6 +147,16 @@ func walkElements(n *html.Node, visit func(*html.Node) bool) {
 	}
 }
 
+// walkVisible is walkElements over the part of the tree that becomes book
+// text: it never enters an element the reader skips (script, style,
+// template…). Ids, note references, note targets and extents are all
+// looked for with it, so hidden markup takes part in none of them.
+func walkVisible(n *html.Node, visit func(*html.Node) bool) {
+	walkElements(n, func(c *html.Node) bool {
+		return !skipElements[c.Data] && visit(c)
+	})
+}
+
 // attr returns an attribute's value by its literal key.
 func attr(n *html.Node, key string) string {
 	for _, a := range n.Attr {
@@ -86,6 +165,25 @@ func attr(n *html.Node, key string) string {
 		}
 	}
 	return ""
+}
+
+// visibleText returns the text under n that becomes book text: the text
+// of skipped elements is left out.
+func visibleText(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			switch {
+			case c.Type == html.TextNode:
+				b.WriteString(c.Data)
+			case c.Type == html.ElementNode && !skipElements[c.Data]:
+				walk(c)
+			}
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 // textOf returns all text under n.

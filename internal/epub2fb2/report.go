@@ -50,27 +50,37 @@ const (
 	DropContentsPage = "contents_page"
 	DropImage        = "image"
 	DropBacklink     = "backlink"
+	// DropUnreferencedNote is the text of a notes document outside every
+	// note a link points at.
+	DropUnreferencedNote = "unreferenced_note"
 )
 
 // Warning codes.
 const (
-	WarnUnmappedSubject  = "unmapped_subject"
-	WarnFallbackGenre    = "fallback_genre"
-	WarnFallbackAuthor   = "fallback_author"
-	WarnFallbackTitle    = "fallback_title"
-	WarnLangGuessed      = "lang_guessed"
-	WarnLangNoTwoLetter  = "lang_no_two_letter"
-	WarnFixedLayout      = "fixed_layout"
-	WarnTOCTitles        = "toc_titles"
-	WarnUnresolvedNote   = "unresolved_note"
-	WarnFrontMatter      = "front_matter"
-	WarnBackMatter       = "back_matter"
-	WarnGuessedPoem      = "guessed_poem"
-	WarnGuessedNameOrder = "guessed_name_order"
-	WarnSeriesIndex      = "series_index"
-	WarnDateDropped      = "date_dropped"
-	WarnSkippedItemref   = "skipped_itemref"
-	WarnTextMissing      = "text_missing"
+	WarnUnmappedSubject = "unmapped_subject"
+	WarnFallbackGenre   = "fallback_genre"
+	WarnFallbackAuthor  = "fallback_author"
+	WarnFallbackTitle   = "fallback_title"
+	WarnLangGuessed     = "lang_guessed"
+	WarnLangNoTwoLetter = "lang_no_two_letter"
+	WarnFixedLayout     = "fixed_layout"
+	WarnTOCTitles       = "toc_titles"
+	WarnUnresolvedNote  = "unresolved_note"
+	// WarnAmbiguousNoteLink is an untyped superscript link to a target
+	// outside any notes context: it is kept as text and its target stays
+	// where it is.
+	WarnAmbiguousNoteLink = "ambiguous_note_link"
+	// WarnPossibleContentsPage is a document whose words are mostly links
+	// into the book but that nothing else marks as contents: it is kept.
+	WarnPossibleContentsPage = "possible_contents_page"
+	WarnFrontMatter          = "front_matter"
+	WarnBackMatter           = "back_matter"
+	WarnGuessedPoem          = "guessed_poem"
+	WarnGuessedNameOrder     = "guessed_name_order"
+	WarnSeriesIndex          = "series_index"
+	WarnDateDropped          = "date_dropped"
+	WarnSkippedItemref       = "skipped_itemref"
+	WarnTextMissing          = "text_missing"
 )
 
 // reportBuilder collects dropped items and warnings in the order the

@@ -193,8 +193,8 @@ func mostlyCyrillic(s string) bool {
 
 // blockTags end a paragraph of the annotation.
 var blockTags = map[string]bool{
-	"p": true, "div": true, elBR: true, elLI: true, "blockquote": true, "h1": true, "h2": true, "h3": true,
-	"h4": true, "h5": true, "h6": true, elTR: true, "dd": true, "dt": true,
+	elP: true, elDiv: true, elBR: true, elLI: true, elBlockquote: true, elH1: true, elH2: true, elH3: true,
+	elH4: true, elH5: true, elH6: true, elTR: true, elDD: true, elDT: true,
 }
 
 // annotationParagraphs turns dc:description into plain paragraphs. Markup
@@ -241,6 +241,10 @@ func annotationParagraphs(desc string) []*Paragraph {
 	return out
 }
 
+// isbnWord is the identifier scheme of an ISBN, and the word that marks
+// one in a book's text.
+const isbnWord = "isbn"
+
 // isbnRe matches the urn:isbn: prefix.
 var isbnRe = regexp.MustCompile(`(?i)^urn:isbn:`)
 
@@ -253,7 +257,7 @@ func findISBN(ids []opfIdentifier) string {
 		switch {
 		case isbnRe.MatchString(value):
 			return strings.TrimSpace(isbnRe.ReplaceAllString(value, ""))
-		case scheme == "isbn" || scheme == "02" || scheme == "15":
+		case scheme == isbnWord || scheme == "02" || scheme == "15":
 			return value
 		}
 	}

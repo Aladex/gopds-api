@@ -21,6 +21,8 @@ const (
 	docVersion        = "1.0"
 	base64LineLength  = 76
 	yearDigits        = 4
+	// fb2Emphasis is FB2's italic element.
+	fb2Emphasis = "emphasis"
 )
 
 var (
@@ -569,9 +571,9 @@ func (fw *fb2Writer) table(t *Table) {
 		}
 		fw.start("tr")
 		for _, c := range row {
-			name := "td"
+			name := elTD
 			if c.Header {
-				name = "th"
+				name = elTH
 			}
 			var attrs []string
 			if c.ColSpan > 1 {
@@ -642,12 +644,12 @@ func (fw *fb2Writer) inline(in []Inline, inLink bool) {
 
 // inlineElement names the FB2 element of each formatting kind.
 var inlineElement = map[InlineKind]string{
-	InlineStrong:        "strong",
-	InlineEmphasis:      "emphasis",
+	InlineStrong:        elStrong,
+	InlineEmphasis:      fb2Emphasis,
 	InlineStrikethrough: "strikethrough",
-	InlineSup:           "sup",
-	InlineSub:           "sub",
-	InlineCode:          "code",
+	InlineSup:           elSup,
+	InlineSub:           elSub,
+	InlineCode:          elCode,
 }
 
 // binary writes one binary, base64 in fixed-length lines.
