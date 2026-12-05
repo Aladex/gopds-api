@@ -71,3 +71,25 @@ func TestShowsShortNamesForRussianAndNoLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestIsNameParticle(t *testing.T) {
+	cases := map[string]bool{
+		"ибн":       true,
+		"Ибн":       true,
+		"Аль-Харис": true,
+		"van":       true,
+		"Иван":      false,
+		"Толстой":   false,
+	}
+	for word, want := range cases {
+		if got := IsNameParticle(word); got != want {
+			t.Errorf("IsNameParticle(%q) = %v, want %v", word, got, want)
+		}
+	}
+}
+
+func TestIsPatronymicExported(t *testing.T) {
+	if !IsPatronymic("Николаевич") || IsPatronymic("Лев") {
+		t.Errorf("IsPatronymic does not tell Николаевич from Лев")
+	}
+}

@@ -30,14 +30,14 @@ var shortPatronymics = []string{"ильич", "иллич", "кузьмич", "�
 // database test holds the two together.
 func ShortAuthorName(name string) string {
 	words := strings.Fields(name)
-	if len(words) != 3 || !isPatronymic(words[1]) || hasBracket(words[0]) || hasBracket(words[2]) {
+	if len(words) != 3 || !IsPatronymic(words[1]) || hasBracket(words[0]) || hasBracket(words[2]) {
 		return name
 	}
 	return words[0] + " " + words[2]
 }
 
-// isPatronymic reports whether a word reads as a Cyrillic patronymic.
-func isPatronymic(word string) bool {
+// IsPatronymic reports whether a word reads as a Cyrillic patronymic.
+func IsPatronymic(word string) bool {
 	runes := []rune(word)
 	for _, r := range runes {
 		if r < 0x0400 || r > 0x04FF || !unicode.IsLetter(r) {

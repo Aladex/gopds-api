@@ -55,7 +55,7 @@ func GivenNameFirst(name string) string {
 	}
 	script, initials := "", false
 	for _, t := range tokens {
-		if !plainNameWord(t.word) || isParticle(t.word) {
+		if !plainNameWord(t.word) || IsNameParticle(t.word) {
 			return name
 		}
 		// Initials close a «Фамилия И. О.»; a word after one is a name
@@ -96,7 +96,7 @@ func unambiguousOrder(tokens []nameToken) bool {
 	case !slices.ContainsFunc(rest, func(t nameToken) bool { return !isInitial(t.word) }):
 		return true
 	case len(rest) == 2:
-		return !isInitial(rest[0].word) && isPatronymic(rest[1].word)
+		return !isInitial(rest[0].word) && IsPatronymic(rest[1].word)
 	}
 	return false
 }
@@ -175,10 +175,11 @@ var cyrillicLookAlikes = strings.NewReplacer(
 	"A", "А", "B", "В", "C", "С", "E", "Е", "H", "Н", "K", "К", "M", "М", "O", "О", "P", "Р", "T", "Т", "X", "Х",
 	"a", "а", "c", "с", "e", "е", "o", "о", "p", "р", "x", "х", "y", "у")
 
-// isParticle reports whether a word, or the first part of a hyphenated one,
-// is a name particle, Latin look-alikes in a Cyrillic word read as Cyrillic
-// («Лe»).
-func isParticle(word string) bool {
+// IsNameParticle reports whether a word, or the first part of a hyphenated
+// one, is a name particle (ибн, Аль-Харис, van), Latin look-alikes in a
+// Cyrillic word read as Cyrillic («Лe»). A name holding one is in its own
+// order and is not to be split into given and family names.
+func IsNameParticle(word string) bool {
 	if wordScript(word) == "Cyrillic" {
 		word = cyrillicLookAlikes.Replace(word)
 	}

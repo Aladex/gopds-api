@@ -44,6 +44,11 @@ jobs:
     - name: Verify dependencies
       run: go mod verify
 
+    # The EPUB to FB2 converter's tests validate their output against the
+    # FictionBook 2.0 schema with xmllint; without it they fail in CI.
+    - name: Install xmllint
+      run: sudo apt-get install -y --no-install-recommends libxml2-utils
+
     # Same entry point developers run locally: bootstrap, frontend deps,
     # frontend tests, production frontend build, then the Go build and tests.
     - name: Verify
