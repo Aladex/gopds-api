@@ -120,7 +120,11 @@ type PreviewCache interface {
 // previously cached output (new chunk size, new sanitizer, new image
 // policy). Old keys expire naturally through TTL; new requests get the new
 // version tag and miss the old entries.
-const renderVersionPrefix = "v1"
+//
+// v2: notes grouped in nested sections of the notes bodies are found and
+// shown, and percent-encoded fragments resolve; portions cached under v1
+// show those note links as plain text.
+const renderVersionPrefix = "v2"
 
 // cacheKeyTTL is the default time-to-live for cache entries. Production
 // reads this from config; tests override through the service's TTL field.

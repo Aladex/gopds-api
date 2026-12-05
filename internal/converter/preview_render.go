@@ -29,6 +29,7 @@ type previewRender struct {
 	images PreviewImages
 	policy PreviewPolicy
 
+	links          *previewLinks              // the one target of every link
 	noteIDs        map[string]string          // raw note id -> anchor id
 	noteByID       map[string]*FB2BodySection // raw note id -> note
 	anchors        map[string]string          // raw section/paragraph id -> anchor id
@@ -90,6 +91,7 @@ func newPreviewRender(chunk *PreviewChunk, images PreviewImages, policy PreviewP
 		emittedNotes:   make(map[string]bool),
 		usedAnchors:    make(map[string]bool),
 		draft:          draft,
+		links:          chunk.linkTargets(),
 	}
 	for _, note := range chunk.notes {
 		if note == nil {
@@ -355,22 +357,55 @@ func (r *previewRender) resolveFragmentHref(href string) string {
 	if !strings.HasPrefix(href, "#") {
 		return ""
 	}
-	key := anchorKey(href[1:])
-	if anchor, ok := r.noteIDs[key]; ok {
-		return "#" + anchor
+	if r.draft {
+		return r.draftFragmentHref(href[1:])
 	}
-	if anchor, ok := r.anchors[key]; ok {
-		return "#" + anchor
+	// The link is drawn to its one target when that target is in this
+	// portion. The anchor is written as it is, never percent-encoded,
+	// because the reader's note popup compares the href with the id byte
+	// for byte.
+	target, ok := r.links.resolveHref(href)
+	if !ok {
+		return ""
 	}
-	if r.draft && key != "" {
-		// Draft sizes must not undercount: assume the fragment resolves in
-		// its final form. The final render only ever shrinks it (to nothing).
-		// bookAnchorFor is the same spelling the chunker used when it
-		// assigned the anchor, so the draft measures the string the final
-		// render will emit rather than a look-alike.
-		return "#" + bookAnchorFor(key)
+	anchors := r.anchors
+	if target.note {
+		anchors = r.noteIDs
+	}
+	if anchor, ok := anchors[target.key]; ok {
+		return "#" + anchor
 	}
 	return ""
+}
+
+// draftFragmentHref is the href a draft measures for a fragment, never
+// shorter than what the final render writes, so draft sizes never
+// undercount. A link with a target is measured as drawn to it, which is the
+// final render's link when the target shares the portion and longer than
+// the unwrapped link when it does not. bookAnchorFor and noteAnchorID are
+// the spellings the chunker and the renderer use, so the draft measures the
+// string the final render will emit rather than a look-alike.
+//
+// A link with no target is never drawn. The draft still measures it as if
+// it led to a block, the longest such anchor its spellings could make,
+// escaped as the attribute writes it ("%26" is three bytes, "&amp;" five):
+// the packer has always overcounted such links, and keeping that keeps
+// every portion boundary of the books that have them where it was.
+func (r *previewRender) draftFragmentHref(fragment string) string {
+	if target, ok := r.links.resolveHref("#" + fragment); ok {
+		if target.note {
+			return "#" + noteAnchorID(r.chunk.Index, target.key)
+		}
+		return "#" + bookAnchorFor(target.key)
+	}
+	longest, longestLen := "", 0
+	for _, key := range fragmentKeys(fragment) {
+		anchor := "#" + bookAnchorFor(key)
+		if n := len(escapeAttr(anchor)); n > longestLen {
+			longest, longestLen = anchor, n
+		}
+	}
+	return longest
 }
 
 // renderImage renders an inline image reference as a link to a resource the
@@ -459,7 +494,7 @@ func (r *previewRender) renderNotesAfter(block chunkBlock) string {
 		return ""
 	}
 	var out strings.Builder
-	for _, raw := range noteRefsInParagraph(block.para, r.noteByID) {
+	for _, raw := range noteRefsInParagraph(block.para, r.links) {
 		if r.emittedNotes[raw] && !r.draft {
 			continue
 		}
@@ -516,10 +551,9 @@ func noteParagraphs(section *FB2BodySection) []*FB2Paragraph {
 	return out
 }
 
-// noteRefsInParagraph returns the raw note ids a paragraph references, in
-// order of first appearance. References live in links whose fragment names a
-// note from the chunk's set.
-func noteRefsInParagraph(p *FB2Paragraph, notes map[string]*FB2BodySection) []string {
+// noteRefsInParagraph returns the keys of the notes a paragraph references,
+// in order of first appearance: the notes its links lead to.
+func noteRefsInParagraph(p *FB2Paragraph, links *previewLinks) []string {
 	var refs []string
 	seen := make(map[string]bool)
 	var walk func(elements []*FB2InlineElement)
@@ -529,13 +563,9 @@ func noteRefsInParagraph(p *FB2Paragraph, notes map[string]*FB2BodySection) []st
 				continue
 			}
 			if el.Type == InlineTypeLink && el.Attrs != nil {
-				href := strings.TrimSpace(el.Attrs["href"])
-				if raw := strings.TrimPrefix(href, "#"); raw != href && raw != "" {
-					key := anchorKey(raw)
-					if _, ok := notes[key]; ok && !seen[key] {
-						seen[key] = true
-						refs = append(refs, key)
-					}
+				if target, ok := links.resolveHref(el.Attrs["href"]); ok && target.note && !seen[target.key] {
+					seen[target.key] = true
+					refs = append(refs, target.key)
 				}
 			}
 			walk(el.Children)

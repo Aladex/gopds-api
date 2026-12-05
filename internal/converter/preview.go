@@ -183,6 +183,7 @@ type PreviewChunk struct {
 	Index  int
 	blocks []chunkBlock
 	notes  []*FB2BodySection
+	links  *previewLinks // what the book's links lead to; see linkTargets
 
 	// anchorTab memoizes the one-pass anchor assignment for this portion (see
 	// flattenPreviewBlocks). The renderer and Headings both read it, so the

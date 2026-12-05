@@ -47,12 +47,12 @@ func ChunkPreview(ctx context.Context, doc *FB2Document, images PreviewImages, p
 		return []*PreviewChunk{{Index: 0}}, nil
 	}
 
-	packer := &previewPacker{doc: doc, images: images, policy: policy, notesByID: make(map[string]*FB2BodySection)}
-	loadPreviewNotes(packer, doc)
+	links := newPreviewLinks(doc, blocks, previewNoteKey)
+	packer := &previewPacker{doc: doc, images: images, policy: policy, links: links}
 
 	var chunks []*PreviewChunk
 	total := 0
-	cur := &PreviewChunk{Index: 0}
+	cur := &PreviewChunk{Index: 0, links: links}
 	curSize := 0
 	curNotes := make(map[string]bool)
 
@@ -75,7 +75,7 @@ func ChunkPreview(ctx context.Context, doc *FB2Document, images PreviewImages, p
 		// the ceiling into a suggestion.
 		if curSize+cost > policy.MaxChunkBytes && len(cur.blocks) > 0 {
 			chunks = append(chunks, cur)
-			cur = &PreviewChunk{Index: cur.Index + 1}
+			cur = &PreviewChunk{Index: cur.Index + 1, links: links}
 			curSize = 0
 			curNotes = make(map[string]bool)
 			// In the fresh chunk every note referenced by this block is new.
@@ -162,6 +162,7 @@ func renderedBytesSoFar(
 		Index:  cur.Index,
 		blocks: append(append([]chunkBlock{}, cur.blocks...), block),
 		notes:  append(append([]*FB2BodySection{}, cur.notes...), notes...),
+		links:  cur.links,
 	}
 	html, err := RenderChunkHTML(pending, images, measuring)
 	if err != nil {
@@ -170,39 +171,13 @@ func renderedBytesSoFar(
 	return total + len(html), nil
 }
 
-// loadPreviewNotes indexes a document's footnotes into the packer's note map,
-// keyed by the same normalised anchor the renderer resolves references with.
-// First note with a duplicated normalised id wins, matching the renderer's
-// anchor dedup; a raw-id key here would make a note like "a b" invisible to
-// the lookup and silently drop the footnote text from the portion.
-func loadPreviewNotes(packer *previewPacker, doc *FB2Document) {
-	if doc == nil {
-		return
-	}
-	for _, note := range doc.Notes {
-		if note == nil {
-			continue
-		}
-		key := anchorKey(note.ID)
-		if key == "" {
-			continue
-		}
-		if _, taken := packer.notesByID[key]; taken {
-			continue
-		}
-		packer.notesByID[key] = note
-		packer.allNotes = append(packer.allNotes, note)
-	}
-}
-
 // previewPacker carries the document-wide inputs of the packing loop, so the
 // cost measurement does not drag them through every call.
 type previewPacker struct {
-	doc       *FB2Document
-	images    PreviewImages
-	policy    PreviewPolicy
-	notesByID map[string]*FB2BodySection
-	allNotes  []*FB2BodySection
+	doc    *FB2Document
+	images PreviewImages
+	policy PreviewPolicy
+	links  *previewLinks // what every link of the book leads to
 
 	// The draft context is per portion, not per block. Building it per block
 	// walked every footnote in the book on every block: a document with two
@@ -217,7 +192,7 @@ type previewPacker struct {
 // would undercount by a byte per anchor.
 func (p *previewPacker) draftFor(chunkIndex int) *previewRender {
 	if p.draft == nil || p.draftIndex != chunkIndex {
-		draftChunk := &PreviewChunk{Index: chunkIndex, notes: p.allNotes}
+		draftChunk := &PreviewChunk{Index: chunkIndex, notes: p.links.ordered, links: p.links}
 		p.draft = newPreviewRender(draftChunk, p.images, p.policy, true)
 		p.draftIndex = chunkIndex
 	}
@@ -233,11 +208,11 @@ func (p *previewPacker) draftBlockCost(chunkIndex int, block chunkBlock, already
 	cost := len(r.renderBlock(block, block.anchor))
 	var pulled []*FB2BodySection
 	if block.para != nil {
-		for _, raw := range noteRefsInParagraph(block.para, p.notesByID) {
+		for _, raw := range noteRefsInParagraph(block.para, p.links) {
 			if alreadyInChunk[raw] {
 				continue
 			}
-			note := p.notesByID[raw]
+			note := p.links.notes[raw]
 			if note == nil {
 				continue
 			}
@@ -266,7 +241,7 @@ func (p *previewPacker) draftBlockCost(chunkIndex int, block chunkBlock, already
 		// large on the strength of an estimate. So the estimate only decides
 		// to look: the refusal is made on the bytes the reader would actually
 		// have received.
-		final, rerr := RenderChunkHTML(&PreviewChunk{Index: chunkIndex, blocks: []chunkBlock{block}, notes: pulled},
+		final, rerr := RenderChunkHTML(&PreviewChunk{Index: chunkIndex, blocks: []chunkBlock{block}, notes: pulled, links: p.links},
 			p.images, PreviewPolicy{
 				MaxChunkBytes:   p.policy.MaxChunkBytes,
 				MaxPortionBytes: 0, // measuring, not enforcing

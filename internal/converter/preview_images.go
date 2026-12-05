@@ -245,24 +245,16 @@ func UsedBinaries(doc *FB2Document) map[string]FB2Binary {
 	}
 	used := make(map[string]struct{})
 
-	// One index over the notes: normalized id -> the note the renderer will
-	// render for that id. First occurrence wins, matching newPreviewRender —
-	// a second note with the same normalized id is never rendered, so its
+	// The resolver the chunker and the renderer use: a link reaches a note
+	// only when it is the note the reader draws the link to, so a link to a
+	// block never prepares the pictures of the note its decoded spelling
+	// names. Its note index is the one the chunker packs by: normalized id
+	// -> the note the renderer will render for that id, at any depth of the
+	// notes bodies. First occurrence wins, matching newPreviewRender — a
+	// second note with the same normalized id is never rendered, so its
 	// images must never be prepared either.
-	noteByKey := make(map[string]*FB2BodySection, len(doc.Notes))
-	for _, note := range doc.Notes {
-		if note == nil {
-			continue
-		}
-		key := noteIndexKey(note)
-		if key == "" {
-			continue
-		}
-		if _, taken := noteByKey[key]; taken {
-			continue
-		}
-		noteByKey[key] = note
-	}
+	links := newPreviewLinks(doc, flattenPreviewBlocks(doc), noteIndexKey)
+	noteByKey := links.notes
 
 	// Walk the body for note links. A link reaches the note the index names
 	// for its target; the lookup is O(1), so a book with many links and many
@@ -283,12 +275,8 @@ func UsedBinaries(doc *FB2Document) map[string]FB2Binary {
 							continue
 						}
 						if el.Type == InlineTypeLink && el.Attrs != nil {
-							href := strings.TrimSpace(el.Attrs["href"])
-							if raw := strings.TrimPrefix(href, "#"); raw != href && raw != "" {
-								key := anchorKey(raw)
-								if _, ok := noteByKey[key]; ok {
-									reachableNotes[key] = true
-								}
+							if target, ok := links.resolveHref(el.Attrs["href"]); ok && target.note {
+								reachableNotes[target.key] = true
 							}
 						}
 						walkInline(el.Children)
