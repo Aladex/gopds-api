@@ -166,9 +166,9 @@ func topItems(d *converter.FB2Document) []*converter.FB2ContentItem {
 // sections it lies in, from the top, each as its place among its titled
 // siblings and its title: two sections of one title are two places. The
 // places are counted after the untitled sections are lifted. Empty lines
-// are left out: they are spacing, and the app's EPUB generator writes none
-// (renderParagraph returns before its empty-line case for a paragraph with
-// no content).
+// are left out: they are spacing, not text or structure. The app's EPUB
+// generator writes each as an empty div.emptyline, which the converter
+// reads back as an empty line, but the comparison does not count them.
 func flattenItems(items []*converter.FB2ContentItem, depth int, path string) []cmpEntry {
 	place := 0
 	return flattenLevel(items, depth, path, &place)

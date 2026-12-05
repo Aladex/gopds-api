@@ -24,7 +24,7 @@ type File struct {
 // cached file_id stands for the file of one revision: bump it whenever the
 // converters (utils.BookProcessor's FB2, ZIP, EPUB or MOBI output, or the
 // file name) change, and every bot uploads its files afresh.
-const ConverterRev = 1
+const ConverterRev = 2
 
 // PrepareFunc produces the file of book in format, reading at most limit
 // bytes: a larger file fails with ErrTooLarge, never read past the limit.

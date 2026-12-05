@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -28,6 +29,12 @@ type EPUBGenerator struct {
 	anchorSeq      int                        // Sequential anchor counter
 	notesAnchors   map[string]string          // Note ID to anchor mapping
 	notesFile      string                     // Filename for notes page
+	// noteSections is every section of the notes bodies, nested ones
+	// included, in document order, with the anchor of its block.
+	noteSections map[*FB2BodySection]string
+	// noteParagraphIDs are the ids of the paragraphs on the notes page:
+	// renderParagraphAnchor writes them there.
+	noteParagraphIDs map[string]bool
 }
 
 // NewEPUBGenerator creates a new EPUB generator instance.
@@ -76,6 +83,8 @@ func (g *EPUBGenerator) GenerateEPUB(doc *FB2Document, bookFile *parser.BookFile
 	// generator would emit the previous book's notes page and anchors.
 	g.notesAnchors = nil
 	g.notesFile = ""
+	g.noteSections = nil
+	g.noteParagraphIDs = nil
 	cover := buildCover(bookFile, g.images)
 	titlePage := buildTitlePage(bookFile)
 	if titlePage != nil {
@@ -377,9 +386,20 @@ func clampHeading(level int) int {
 	return level
 }
 
+// renderParagraph renders one paragraph by its kind. Tables and empty lines
+// carry no text of their own, so they are rendered before the check that
+// drops a paragraph with no content, as the online reader does: behind it
+// they could never render. Stanza breaks never get here: renderParagraphs
+// hands every poem line and break to renderPoemBlock.
 func (g *EPUBGenerator) renderParagraph(p *FB2Paragraph) string {
 	if p == nil {
 		return ""
+	}
+	switch p.Kind {
+	case ParagraphKindTable:
+		return g.renderTable(p.Table)
+	case ParagraphKindEmptyLine:
+		return "<div class=\"emptyline\"></div>\n"
 	}
 	var content strings.Builder
 	if len(p.Content) > 0 {
@@ -403,12 +423,6 @@ func (g *EPUBGenerator) renderParagraph(p *FB2Paragraph) string {
 		return "<p class=\"poem-line\">" + content.String() + "</p>\n"
 	case "poem-line":
 		return "<p class=\"poem-line\">" + content.String() + "</p>\n"
-	case "poem-break":
-		return "<div class=\"stanza\"></div>\n"
-	case "empty-line":
-		return "<div class=\"emptyline\"></div>\n"
-	case "table":
-		return g.renderTable(p.Table)
 	case "image":
 		return "<div class=\"image\">" + content.String() + "</div>\n"
 	default:
@@ -482,8 +496,7 @@ func (g *EPUBGenerator) renderInlineElements(builder *strings.Builder, elements 
 			if el.Attrs != nil {
 				href = strings.TrimSpace(el.Attrs["href"])
 			}
-			href = g.resolveNoteHref(href, el.Attrs)
-			href = g.resolveSectionHref(href)
+			href = g.resolveHref(href, el.Attrs)
 			if href == "" {
 				g.renderInlineElements(builder, el.Children)
 				break
@@ -503,45 +516,81 @@ func (g *EPUBGenerator) renderInlineElements(builder *strings.Builder, elements 
 	}
 }
 
-func (g *EPUBGenerator) resolveNoteHref(href string, attrs map[string]string) string {
-	if g == nil || g.notesFile == "" || len(g.notesAnchors) == 0 {
-		return href
+// externalSchemes are the schemes a link may keep: they lead out of the
+// book to a place a reader can open.
+var externalSchemes = []string{"http://", "https://", "mailto:", "ftp://"}
+
+// resolveHref maps a link of the book to the href the EPUB writes, or to ""
+// when the link leads nowhere a reader can follow; the caller then writes
+// its text without the link, as the online reader does.
+//
+// A fragment resolves to a note, then to a section or paragraph of the main
+// body, then to a paragraph on the notes page; a fragment the book holds
+// nowhere resolves to "". The fragment is looked up as written, then
+// percent-decoded, the usual spelling of a non-ASCII id. A note link
+// (type="note") may also name its note without the "#". A web or mail link
+// stays as it is. Anything else, a path to another file or another scheme,
+// has no target in this book.
+func (g *EPUBGenerator) resolveHref(href string, attrs map[string]string) string {
+	href = strings.TrimSpace(href)
+	if href == "" || g == nil {
+		return ""
 	}
-	if strings.TrimSpace(href) == "" {
-		return href
+	lower := strings.ToLower(href)
+	for _, scheme := range externalSchemes {
+		if strings.HasPrefix(lower, scheme) {
+			return href
+		}
 	}
-	noteType := ""
-	if attrs != nil {
-		noteType = strings.ToLower(strings.TrimSpace(attrs["type"]))
+	id, fragment := strings.CutPrefix(href, "#")
+	if !fragment && !strings.EqualFold(strings.TrimSpace(attrs["type"]), "note") {
+		return ""
 	}
-	if !strings.HasPrefix(href, "#") && noteType != "note" {
-		return href
+	if id == "" {
+		return ""
 	}
-	noteID := strings.TrimPrefix(strings.TrimSpace(href), "#")
-	if noteID == "" {
-		return href
+	if target := g.resolveID(id, fragment); target != "" {
+		return target
 	}
-	if anchor, ok := g.notesAnchors[noteID]; ok {
-		return g.notesFile + "#" + anchor
+	if decoded, err := url.PathUnescape(id); err == nil && decoded != id {
+		return g.resolveID(decoded, fragment)
 	}
-	return href
+	return ""
 }
 
-// resolveSectionHref rewrites a "#id" link to point at the chapter file that
-// holds the target section or paragraph. Links to unknown ids pass through.
-func (g *EPUBGenerator) resolveSectionHref(href string) string {
-	if g == nil || len(g.idIndex) == 0 {
-		return href
+// resolveID is the href of the note, section or paragraph an id names, or
+// "". Only a note is found by a link without "#".
+func (g *EPUBGenerator) resolveID(id string, fragment bool) string {
+	if anchor, ok := g.notesAnchors[id]; ok && g.notesFile != "" {
+		return g.notesFile + "#" + escapeFragment(anchor)
 	}
-	if !strings.HasPrefix(href, "#") {
-		return href
+	if !fragment {
+		return ""
 	}
-	id := strings.TrimPrefix(href, "#")
-	file, ok := g.idIndex[id]
-	if !ok || file == "" {
-		return href
+	if file := g.idIndex[id]; file != "" {
+		return file + "#" + escapeFragment(id)
 	}
-	return file + "#" + id
+	if g.noteParagraphIDs[id] && g.notesFile != "" {
+		return g.notesFile + "#" + escapeFragment(id)
+	}
+	return ""
+}
+
+// escapeFragment spells an id as a URI fragment that a reader decodes back
+// to the id: '%', '#', spaces, controls and the characters an IRI may not
+// hold are percent-encoded. Other characters, non-ASCII letters included,
+// are written as they are, as they were before.
+func escapeFragment(id string) string {
+	var b strings.Builder
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte("%#\"<>\\^`{|}[]", c) >= 0 {
+			fmt.Fprintf(&b, "%%%02X", c)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 func (g *EPUBGenerator) renderTable(table *FB2Table) string {
@@ -996,6 +1045,14 @@ p.title {
   text-indent: 0em;
 }
 
+.notegroup {
+  font-weight: bold;
+  text-align: center;
+  text-indent: 0em;
+  margin: 1em 0 0.5em 0;
+  page-break-after: avoid;
+}
+
 p {
   text-indent: 1em;
   text-align: justify;
@@ -1082,15 +1139,23 @@ img {
   margin-top: 1em;
 }
 
-table {
+table.table {
   border-collapse: collapse;
   margin: 1em 0;
   width: 100%;
 }
 
-td, th {
-  border: 1px solid #999;
-  padding: 0.4em 0.6em;
+table.table td,
+table.table th {
+  border: 1px solid #000;
+  padding: 0.3em 0.5em;
+  text-align: left;
+  text-indent: 0;
+  vertical-align: top;
+}
+
+table.table th {
+  font-weight: bold;
 }
 
 code {
@@ -1239,20 +1304,49 @@ func buildTocPage() *epubTocPage {
 // planNotes assigns note anchors and the notes filename without rendering
 // anything. It runs before chapter rendering, which rewrites note links to
 // point at these anchors.
+//
+// The notes bodies often group their notes: a section «Примечания» and a
+// section «Комментарии», each holding the notes as subsections. Every
+// section at every depth gets a block and an anchor, and the ids of the
+// paragraphs inside are recorded, so a link to any of them resolves.
 func (g *EPUBGenerator) planNotes(doc *FB2Document) {
 	if doc == nil || len(doc.Notes) == 0 {
 		return
 	}
 	g.notesAnchors = make(map[string]string, len(doc.Notes))
+	g.noteSections = make(map[*FB2BodySection]string)
+	g.noteParagraphIDs = make(map[string]bool)
 	g.notesFile = "notes.xhtml"
-	for i, section := range doc.Notes {
-		if section == nil {
-			continue
+	// The source paragraph ids are written to the notes page as they are,
+	// so they are reserved before any anchor is made up: note-<id> may be
+	// a paragraph's id too.
+	used := make(map[string]bool)
+	WalkSections(doc.Notes, 1, func(section *FB2BodySection, _ int) {
+		for _, p := range section.Paragraphs() {
+			if id := strings.TrimSpace(p.ID); id != "" {
+				used[id] = true
+				g.noteParagraphIDs[id] = true
+			}
 		}
-		if section.ID != "" {
-			g.notesAnchors[section.ID] = buildNoteAnchor(section, i)
+	})
+	seq := 0
+	WalkSections(doc.Notes, 1, func(section *FB2BodySection, _ int) {
+		seq++
+		anchor := buildNoteAnchor(section, seq-1)
+		// Two ids, an id and a sequence number, or an anchor and a
+		// paragraph id may spell one id: the anchor takes a suffix, so no
+		// id is written twice.
+		for base, n := anchor, 2; used[anchor]; n++ {
+			anchor = fmt.Sprintf("%s-%d", base, n)
 		}
-	}
+		used[anchor] = true
+		g.noteSections[section] = anchor
+		if id := strings.TrimSpace(section.ID); id != "" {
+			if _, taken := g.notesAnchors[id]; !taken {
+				g.notesAnchors[id] = anchor
+			}
+		}
+	})
 }
 
 func (g *EPUBGenerator) buildNotesPage(doc *FB2Document) *epubNotesPage {
@@ -1261,25 +1355,8 @@ func (g *EPUBGenerator) buildNotesPage(doc *FB2Document) *epubNotesPage {
 	}
 	var body strings.Builder
 	body.WriteString("<div class=\"titleblock_nobreak\"><p class=\"title\">Примечания</p></div>\n")
-	for i, section := range doc.Notes {
-		if section == nil {
-			continue
-		}
-		anchor := buildNoteAnchor(section, i)
-		body.WriteString("<div class=\"note\" id=\"")
-		body.WriteString(escapeAttr(anchor))
-		body.WriteString("\">\n")
-		title := strings.TrimSpace(section.Title)
-		if title == "" {
-			title = section.ID
-		}
-		if title != "" {
-			body.WriteString("<p class=\"notenum\">")
-			body.WriteString(escapeText(title))
-			body.WriteString("</p>\n")
-		}
-		g.renderParagraphs(&body, section.Paragraphs())
-		body.WriteString("</div>\n")
+	for _, section := range doc.Notes {
+		g.renderNoteSection(&body, section)
 	}
 
 	content := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
@@ -1301,6 +1378,45 @@ func (g *EPUBGenerator) buildNotesPage(doc *FB2Document) *epubNotesPage {
 		Content:       content,
 		Anchors:       g.notesAnchors,
 	}
+}
+
+// renderNoteSection writes a notes section as a block with its anchor: its
+// title, then its paragraphs and subsections in document order. A section
+// that holds subsections groups notes, and its title is a group heading.
+func (g *EPUBGenerator) renderNoteSection(body *strings.Builder, section *FB2BodySection) {
+	if section == nil {
+		return
+	}
+	body.WriteString("<div class=\"note\" id=\"")
+	body.WriteString(escapeAttr(g.noteSections[section]))
+	body.WriteString("\">\n")
+	title := strings.TrimSpace(section.Title)
+	if title == "" {
+		title = strings.TrimSpace(section.ID)
+	}
+	if title != "" {
+		class := "notenum"
+		if len(section.SubSections()) > 0 {
+			class = "notegroup"
+		}
+		body.WriteString("<p class=\"" + class + "\">")
+		body.WriteString(escapeText(title))
+		body.WriteString("</p>\n")
+	}
+	var run []*FB2Paragraph
+	for _, item := range section.Content {
+		switch {
+		case item == nil:
+		case item.Paragraph != nil:
+			run = append(run, item.Paragraph)
+		case item.Section != nil:
+			g.renderParagraphs(body, run)
+			run = nil
+			g.renderNoteSection(body, item.Section)
+		}
+	}
+	g.renderParagraphs(body, run)
+	body.WriteString("</div>\n")
 }
 
 func buildNoteAnchor(section *FB2BodySection, index int) string {
