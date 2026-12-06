@@ -10,6 +10,7 @@ package fb2image
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -49,6 +50,13 @@ var (
 	// succeed. png.Encode practically never fails on a well-formed image,
 	// so reaching this branch is itself signal.
 	ErrEncodeFailed = errors.New("fb2image: re-encoding the payload failed")
+
+	// ErrUnsafeFormat: the payload is an SVG. SVG is a document, not a
+	// picture: it can carry script and network references, which would run
+	// under the site's origin when a cover is opened, or reach a reader,
+	// kindlegen or Amazon's conversion inside an EPUB. It is refused rather
+	// than cleaned, because a sanitizer for it is a project of its own.
+	ErrUnsafeFormat = errors.New("fb2image: SVG is refused, it can carry script")
 )
 
 const (
@@ -59,12 +67,13 @@ const (
 	MimeGIF  = "image/gif"
 	MimeWEBP = "image/webp"
 	MimeSVG  = "image/svg+xml"
+	MimeBMP  = "image/bmp"
+	MimeTIFF = "image/tiff"
 
 	extJPG  = ".jpg"
 	extPNG  = ".png"
 	extGIF  = ".gif"
 	extWEBP = ".webp"
-	extSVG  = ".svg"
 
 	// Ceilings on what will be decoded. The payload's own header decides how
 	// much a decoder allocates, so these are the only thing standing between
@@ -87,15 +96,19 @@ const (
 	svgSniffWindow = 1024
 )
 
-// renderable are the types a reader can be expected to draw, in the order the
+// rasters are the types a reader can be expected to draw, in the order the
 // magic check tries them. A payload that already is one of these is passed
 // through untouched: the catalog holds five and a half million pictures and
 // re-encoding them all to correct a couple of hundred would be a poor trade.
-var renderable = []string{MimePNG, MimeJPEG, MimeGIF, MimeWEBP, MimeSVG}
+// With BMP and TIFF they are what a stored cover is served as (CoverType).
+var rasters = []string{MimePNG, MimeJPEG, MimeGIF, MimeWEBP}
 
 // Normalize names an image by its bytes and returns it in a form a reader can
-// draw. Formats outside the renderable set — BMP and TIFF, which EPUB does not
-// require a reader to support — are re-encoded as PNG. A payload that decodes
+// draw. Formats outside the raster set — BMP and TIFF, which EPUB does not
+// require a reader to support — are re-encoded as PNG. An SVG is refused with
+// ErrUnsafeFormat, for every caller: the scanner's cover, the EPUB
+// generator's images and cover, the EPUB-to-FB2 converter and the preview
+// all drop it and fall back as they do for any picture they cannot place. A payload that decodes
 // as no image at all, or that declares more pixels than will be decoded, is
 // returned as a typed error so callers can tell "wrong policy" from "broken
 // bytes" and count by cause; the caller is meant to drop it, because shipping
@@ -109,10 +122,11 @@ func Normalize(data []byte) (payload []byte, mime string, err error) {
 		return nil, "", ErrUnknownFormat
 	}
 
-	for _, m := range renderable {
-		if matchesMagic(m, data) {
-			return data, m, nil
-		}
+	if mime := RasterType(data); mime != "" {
+		return data, mime, nil
+	}
+	if hasSVGRoot(data) {
+		return nil, "", ErrUnsafeFormat
 	}
 
 	// Reaching transcode with bytes no convertible format owns would turn
@@ -149,7 +163,7 @@ func transcode(data []byte) (payload []byte, mime string, err error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		// Magic identified this as a convertible format (the caller only
-		// reaches transcode after the renderable loop refused it), so a
+		// reaches transcode after the raster check refused it), so a
 		// header that does not even read is corruption, not "unknown".
 		return nil, "", fmt.Errorf("%w: DecodeConfig: %v", ErrUndecodable, err)
 	}
@@ -192,8 +206,6 @@ func ExtensionFor(mime string) string {
 		return extGIF
 	case MimeWEBP:
 		return extWEBP
-	case MimeSVG:
-		return extSVG
 	default:
 		return ""
 	}
@@ -211,24 +223,21 @@ func matchesMagic(mime string, data []byte) bool {
 		return bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a"))
 	case MimeWEBP:
 		return len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP"))
-	case MimeSVG:
-		// SVG is XML text and has no fixed magic, so the root element is the
-		// only real evidence. An XML prolog is not: every XML document has
-		// one, so accepting it would confirm `<?xml?><html>` as an image and
-		// put it in the EPUB as one. Skip the prolog, then require <svg.
-		return hasSVGRoot(data)
 	default:
 		return false
 	}
 }
 
-// hasSVGRoot reports whether the payload's first element is <svg>. Reading it
+// hasSVGRoot reports whether the payload's first element is <svg>. SVG is XML
+// text and has no fixed magic, so the root element is the only real evidence.
+// An XML prolog is not: every XML document has one, so taking it as evidence
+// would name `<?xml?><html>` an SVG. Reading it
 // with the XML decoder rather than scanning by hand is the point: a hand-rolled
 // scan has to reinvent name boundaries, CDATA, doctype subsets and the BOM, and
 // gets each of them slightly wrong.
 func hasSVGRoot(data []byte) bool {
-	// Cheap rejection first: the magic loop reaches SVG for every payload
-	// that is not one of the four binary formats.
+	// Cheap rejection first: this is reached for every payload that is not
+	// one of the four raster formats.
 	if !bytes.Contains(data[:min(len(data), svgSniffWindow)], []byte("<")) {
 		return false
 	}
@@ -270,17 +279,81 @@ func hasSVGRoot(data []byte) bool {
 //
 // BMP and TIFF report the type they would become, because that is what a
 // reader would eventually receive; SVG reports itself so a caller can refuse
-// it; anything else reports nothing at all.
+// it (Normalize does); anything else reports nothing at all.
 func Classify(data []byte) string {
-	for _, mime := range renderable {
-		if matchesMagic(mime, data) {
-			return mime
-		}
+	if mime := RasterType(data); mime != "" {
+		return mime
+	}
+	if hasSVGRoot(data) {
+		return MimeSVG
 	}
 	if isConvertible(data) {
 		return MimePNG
 	}
 	return ""
+}
+
+// RasterType names a payload as one of the four raster types by its leading
+// bytes alone, or returns "": the types Normalize passes through unchanged.
+// Nothing it names is a type a browser opens as a document. CoverType builds
+// on it for stored covers, which the serving path checks on every read
+// rather than trusting that the scanner already did.
+//
+// Only the magic is checked, not the whole picture: bytes that merely start
+// like a PNG are named image/png, which a browser renders as an image or not
+// at all.
+func RasterType(data []byte) string {
+	for _, mime := range rasters {
+		if matchesMagic(mime, data) {
+			return mime
+		}
+	}
+	return ""
+}
+
+// CoverType names a stored cover as what it may be served as, by its leading
+// bytes alone, or returns "": the four raster types, and BMP and TIFF as
+// themselves. BMP and TIFF are not active content, and covers stored before
+// the scanner normalised pictures still are these, so they are served as
+// they always were rather than turned into placeholders. Anything a browser
+// would open as a document (SVG, HTML, XML) is never named.
+//
+// It reads at most CoverMagicBytes. A BMP is told by its info header size,
+// not by "BM" alone, which any text starting with those letters has.
+func CoverType(data []byte) string {
+	if mime := RasterType(data); mime != "" {
+		return mime
+	}
+	switch {
+	case isBMP(data):
+		return MimeBMP
+	case isTIFF(data):
+		return MimeTIFF
+	default:
+		return ""
+	}
+}
+
+// CoverMagicBytes is how much of a cover CoverType reads: a BMP's info header
+// size ends at byte 18.
+const CoverMagicBytes = 18
+
+// bmpInfoHeaderSizes are the sizes of the BMP info headers in use, from the
+// OS/2 BITMAPCOREHEADER (12) to BITMAPV5HEADER (124).
+var bmpInfoHeaderSizes = map[uint32]bool{12: true, 16: true, 40: true, 52: true, 56: true, 64: true, 108: true, 124: true}
+
+// isBMP reports a BMP file header followed by a known info header size.
+func isBMP(data []byte) bool {
+	if len(data) < CoverMagicBytes || !bytes.HasPrefix(data, []byte("BM")) {
+		return false
+	}
+	return bmpInfoHeaderSizes[binary.LittleEndian.Uint32(data[14:CoverMagicBytes])]
+}
+
+// isTIFF reports either byte order's TIFF signature.
+func isTIFF(data []byte) bool {
+	return bytes.HasPrefix(data, []byte{0x49, 0x49, 0x2A, 0x00}) ||
+		bytes.HasPrefix(data, []byte{0x4D, 0x4D, 0x00, 0x2A})
 }
 
 // isConvertible reports the magic of the two formats transcode() accepts.

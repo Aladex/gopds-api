@@ -10,6 +10,7 @@ import (
 
 	"gopds-api/database"
 	"gopds-api/internal/coverstore"
+	"gopds-api/internal/fb2image"
 	"gopds-api/internal/posters"
 	"gopds-api/logging"
 	"gopds-api/models"
@@ -444,6 +445,12 @@ func (r *Router) readCover(ctx context.Context, path string) []byte {
 	defer func() { _ = cover.Close() }()
 	data, err := io.ReadAll(cover)
 	if err != nil {
+		return nil
+	}
+	// A cover that is not a picture (an SVG or HTML stored before the scanner
+	// refused them) is not sent: the card goes without a photo. The check is
+	// the one the poster route makes.
+	if fb2image.CoverType(data) == "" {
 		return nil
 	}
 	return data

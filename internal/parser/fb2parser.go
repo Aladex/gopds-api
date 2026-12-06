@@ -389,10 +389,11 @@ func (p *FB2Parser) extractCover() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// These bytes are written to disk verbatim and later served to a browser
-	// by content sniffing, so what a reader can draw has to be decided once,
-	// here. A cover nothing can draw is dropped: the catalog then shows its
-	// placeholder instead of a broken image.
+	// These bytes are written to storage verbatim and later served to a
+	// browser, so what a reader can draw has to be decided once, here. A
+	// cover nothing can draw is dropped, and so is an SVG, which can carry
+	// script: the catalog then shows its placeholder. The poster route checks
+	// again on every read, for covers stored before this one did.
 	cover, _, err := fb2image.Normalize(decoded)
 	if err != nil {
 		return nil, nil

@@ -11,6 +11,7 @@ import (
 
 	assets "gopds-api"
 	"gopds-api/internal/coverstore"
+	"gopds-api/internal/fb2image"
 	"gopds-api/internal/safepath"
 	"gopds-api/internal/thumbs"
 	"gopds-api/logging"
@@ -32,8 +33,12 @@ const (
 	// than one branch gives.
 	messageNoThumbnail = "no thumbnail"
 	messageReadFailed  = "error reading file"
-	// sniffBytes is what http.DetectContentType looks at.
-	sniffBytes = 512
+	// posterCSP is the policy of every answer of the cover routes. They serve
+	// pictures, never pages, so a response opened as a page runs nothing and
+	// loads nothing: sandbox gives it an opaque origin, without scripts, and
+	// default-src 'none' leaves it no resource to fetch. It replaces the
+	// site's policy, which allows inline scripts, for these responses only.
+	posterCSP = "sandbox; default-src 'none'"
 	// defaultThumbsDir is under the posters directory, on the same volume.
 	defaultThumbsDir = ".thumbs"
 )
@@ -60,6 +65,7 @@ const (
 // @Failure 500 {object} httputil.HTTPError "Internal server error"
 // @Router /book-posters/{filepath} [get]
 func Posters(c *gin.Context) {
+	setCoverHeaders(c)
 	postersPath := viper.GetString("app.posters_path") // Retrieve the base path for posters from the app's configuration.
 	relativePath := c.Param("filepath")                // Extract the relative path from the request's parameters.
 
@@ -107,10 +113,20 @@ func Posters(c *gin.Context) {
 	}
 	defer func() { _ = cover.Close() }()
 
-	contentType, err := sniffContentType(cover)
+	contentType, err := coverContentType(cover)
 	if err != nil {
 		logging.Error("Error reading file:", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": messageReadFailed})
+		return
+	}
+	if contentType == "" {
+		// SVG, HTML, XML or anything else that is not a picture: its bytes
+		// are never served under the site's origin. The
+		// check is made here, on every read from the disk or the bucket,
+		// because covers stored before the scanner refused SVG are still
+		// stored and are not rewritten.
+		logging.Warnf("Cover %s is not a picture; serving the placeholder", safePath)
+		serveNoCover(c, noCoverRevalidate)
 		return
 	}
 	c.Header("Content-Type", contentType)
@@ -118,10 +134,13 @@ func Posters(c *gin.Context) {
 	http.ServeContent(c.Writer, c.Request, "", cover.ModTime, cover)
 }
 
-// sniffContentType reads the start of a cover and rewinds it. A cover's name
-// always ends in .jpg, whatever the book's author actually embedded.
-func sniffContentType(r io.ReadSeeker) (string, error) {
-	head := make([]byte, sniffBytes)
+// coverContentType reads the start of a cover, rewinds it and names it by
+// its magic with fb2image.CoverType: JPEG, PNG, GIF, WEBP, BMP or TIFF, or ""
+// for anything else. A cover's name always ends in .jpg, whatever the book's
+// author actually embedded, and content sniffing is not used: it calls a
+// comment-prefixed SVG text/html.
+func coverContentType(r io.ReadSeeker) (string, error) {
+	head := make([]byte, fb2image.CoverMagicBytes)
 	n, err := io.ReadFull(r, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return "", err
@@ -129,7 +148,15 @@ func sniffContentType(r io.ReadSeeker) (string, error) {
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	return http.DetectContentType(head[:n]), nil
+	return fb2image.CoverType(head[:n]), nil
+}
+
+// setCoverHeaders sets what every answer of the cover routes carries, the
+// placeholders and errors included: posterCSP, and no type sniffing, which
+// the site middleware also sets but these routes do not leave to it.
+func setCoverHeaders(c *gin.Context) {
+	c.Header("Content-Security-Policy", posterCSP)
+	c.Header("X-Content-Type-Options", "nosniff")
 }
 
 // serveNoCover is the picture for a book without one: 200, as ever, because
@@ -165,6 +192,7 @@ func NewThumbs() *thumbs.Service {
 // other.
 func Thumbs(service *thumbs.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		setCoverHeaders(c)
 		name, err := service.Path(c.Request.Context(), c.Param("filepath"))
 		switch {
 		case err == nil:

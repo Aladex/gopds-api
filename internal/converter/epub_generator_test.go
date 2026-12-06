@@ -715,11 +715,10 @@ func TestBuildImages_HintsCannotOverrideThePayload(t *testing.T) {
 // TestBuildImages_RealPicturesKeepTheirOwnType states the other half of the
 // dropping rule: a payload that is a picture must not be re-encoded or
 // renamed. Defaulting to JPEG once wrote an HTML document into the EPUB as
-// image_001.jpg, and the same default kept a genuine SVG from being
-// recognized at all.
+// image_001.jpg. (SVG is not a picture here: it is refused, see
+// TestBuildImages_SVGIsDropped.)
 func TestBuildImages_RealPicturesKeepTheirOwnType(t *testing.T) {
 	png := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}, make([]byte, 16)...)
-	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)
 
 	cases := []struct {
 		name         string
@@ -727,7 +726,6 @@ func TestBuildImages_RealPicturesKeepTheirOwnType(t *testing.T) {
 		wantMedia    string
 		wantFilename string
 	}{
-		{"real svg with no hints", svg, "image/svg+xml", "image_001.svg"},
 		{"real png with no hints", png, "image/png", "image_001.png"},
 	}
 	for _, tc := range cases {

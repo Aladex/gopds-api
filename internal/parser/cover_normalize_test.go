@@ -89,3 +89,23 @@ func TestParse_JPEGCoverIsNotReEncoded(t *testing.T) {
 		t.Fatalf("the cover was rewritten: %d bytes in, %d out", len(original), len(book.Cover))
 	}
 }
+
+// An SVG cover is dropped like any cover that is not a picture: its bytes
+// would be stored and served as the book's poster, and a comment before the
+// root makes a browser read them as a page that runs its script.
+func TestParse_SVGCoverIsDropped(t *testing.T) {
+	for name, svg := range map[string]string{
+		"bare":             `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+		"comment-prefixed": `<!-- x --><svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			book, err := NewFB2Parser(true).Parse(strings.NewReader(coverBook(t, []byte(svg), "image/svg+xml")))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(book.Cover) != 0 {
+				t.Fatalf("kept an SVG cover of %d bytes", len(book.Cover))
+			}
+		})
+	}
+}

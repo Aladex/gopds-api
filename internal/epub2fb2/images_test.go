@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"gopds-api/internal/fb2image"
 )
 
 // pngBytes is a w×h PNG.
@@ -113,47 +115,36 @@ func TestImageStoreCoverAfterAdd(t *testing.T) {
 	}
 }
 
-// TestImageStoreSVGCover: an SVG cover is refused and reported, whether it
-// is chosen first or after it was added as an illustration; the
-// illustration itself stays.
-func TestImageStoreSVGCover(t *testing.T) {
+// TestImageStoreSVG: an SVG is refused and reported, as a cover and as an
+// illustration alike, whichever is asked first: fb2image refuses SVG for
+// every caller, because it can carry script into whatever opens the book.
+func TestImageStoreSVG(t *testing.T) {
 	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><text id="source-id">Cover</text></svg>`)
-	wantDrop := []Dropped{{Kind: DropImage, Path: "OEBPS/cover.svg", Reason: reasonSVGCover}}
+	reason := fb2image.ErrUnsafeFormat.Error()
 
-	t.Run("chosen first", func(t *testing.T) {
-		rep := &reportBuilder{}
-		s := newImageStore(func(string) ([]byte, error) { return svg, nil }, rep)
-		if id, ok := s.SetCover("OEBPS/cover.svg"); ok || id != "" {
-			t.Errorf("SetCover = %q, %v; want refused", id, ok)
-		}
-		if bins := s.Binaries(); len(bins) != 0 {
-			t.Errorf("binaries = %+v", bins)
-		}
-		if got := rep.report().Dropped; !reflect.DeepEqual(got, wantDrop) {
-			t.Errorf("dropped = %+v, want %+v", got, wantDrop)
-		}
-		// The same file is still an illustration where the text shows it.
-		if id, ok := s.Add("OEBPS/cover.svg"); !ok || id != "img1.svg" {
-			t.Errorf("Add after the refused cover = %q, %v", id, ok)
-		}
-	})
-	t.Run("added first", func(t *testing.T) {
-		rep := &reportBuilder{}
-		s := newImageStore(func(string) ([]byte, error) { return svg, nil }, rep)
-		if id, ok := s.Add("OEBPS/cover.svg"); !ok || id != "img1.svg" {
-			t.Fatalf("Add = %q, %v", id, ok)
-		}
-		if id, ok := s.SetCover("OEBPS/cover.svg"); ok || id != "" {
-			t.Errorf("SetCover = %q, %v; want refused", id, ok)
-		}
-		if s.cover != "" {
-			t.Errorf("cover = %q, want none", s.cover)
-		}
-		if bins := s.Binaries(); len(bins) != 1 || bins[0].ID != "img1.svg" {
-			t.Errorf("binaries = %+v, want the illustration only", bins)
-		}
-		if got := rep.report().Dropped; !reflect.DeepEqual(got, wantDrop) {
-			t.Errorf("dropped = %+v, want %+v", got, wantDrop)
-		}
-	})
+	for _, order := range []string{"cover first", "illustration first"} {
+		t.Run(order, func(t *testing.T) {
+			rep := &reportBuilder{}
+			s := newImageStore(func(string) ([]byte, error) { return svg, nil }, rep)
+			calls := []func() (string, bool){
+				func() (string, bool) { return s.SetCover("OEBPS/cover.svg") },
+				func() (string, bool) { return s.Add("OEBPS/cover.svg") },
+			}
+			if order == "illustration first" {
+				calls[0], calls[1] = calls[1], calls[0]
+			}
+			for _, call := range calls {
+				if id, ok := call(); ok || id != "" {
+					t.Errorf("an SVG was kept as %q", id)
+				}
+			}
+			if bins := s.Binaries(); len(bins) != 0 {
+				t.Errorf("binaries = %+v, want none", bins)
+			}
+			got := rep.report().Dropped
+			if len(got) != 1 || got[0].Kind != DropImage || got[0].Path != "OEBPS/cover.svg" || got[0].Reason != reason {
+				t.Errorf("dropped = %+v, want the SVG once, for %q", got, reason)
+			}
+		})
+	}
 }

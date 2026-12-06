@@ -182,7 +182,7 @@ func TestNormalize_KnownFormatsPassThroughByteForByte(t *testing.T) {
 		{"jpeg", encodeJPEG(t), "image/jpeg"},
 		{"png", encodePNG(t), "image/png"},
 		{"gif", encodeGIF(t), "image/gif"},
-		{"svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>`), "image/svg+xml"},
+		{"webp", webpHeader(), "image/webp"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,7 +252,7 @@ func TestExtensionFor(t *testing.T) {
 		"image/png":     ".png",
 		"image/gif":     ".gif",
 		"image/webp":    ".webp",
-		"image/svg+xml": ".svg",
+		"image/svg+xml": "",
 		"":              "",
 		"image/bmp":     "",
 	}
@@ -264,9 +264,10 @@ func TestExtensionFor(t *testing.T) {
 }
 
 // TestNormalize_SVGNeedsItsRoot pins the difference between "this is XML" and
-// "this is an SVG". Every XML document opens with a prolog, so accepting one
-// as confirmation would let any XML — an HTML page, another FB2 — be declared
-// an image and written into the EPUB as one.
+// "this is an SVG". Every XML document opens with a prolog, so taking one as
+// confirmation would name any XML — an HTML page, another FB2 — an SVG. Both
+// are refused by Normalize, for different reasons: an SVG is refused as
+// unsafe, anything else as a format nothing can place.
 func TestNormalize_SVGNeedsItsRoot(t *testing.T) {
 	cases := []struct {
 		name string
@@ -295,24 +296,20 @@ func TestNormalize_SVGNeedsItsRoot(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, mime, err := fb2image.Normalize([]byte(tc.data))
+			kind := fb2image.Classify([]byte(tc.data))
+			if (kind == fb2image.MimeSVG) != tc.want {
+				t.Errorf("Classify(%q) = %q; svg root %v", tc.data, kind, tc.want)
+			}
+			out, mime, err := fb2image.Normalize([]byte(tc.data))
+			if out != nil || mime != "" {
+				t.Errorf("Normalize(%q) gave %d bytes as %q; want refused", tc.data, len(out), mime)
+			}
+			want := fb2image.ErrUnknownFormat
 			if tc.want {
-				if err != nil {
-					t.Errorf("Normalize(%q) refused an SVG: %v", tc.data, err)
-				}
-				if mime != "image/svg+xml" {
-					t.Errorf("Normalize(%q) gave %q; want image/svg+xml", tc.data, mime)
-				}
-				return
+				want = fb2image.ErrUnsafeFormat
 			}
-			// Non-SVG payloads are refused — for HTML and friends that is
-			// ErrUnknownFormat; for partial SVG-like text it may also be
-			// ErrUnknownFormat. Whatever the reason, an SVG must not pass.
-			if mime == "image/svg+xml" {
-				t.Errorf("Normalize(%q) was treated as svg; want refused", tc.data)
-			}
-			if err == nil {
-				t.Errorf("Normalize(%q) returned no error; want refused", tc.data)
+			if !errors.Is(err, want) {
+				t.Errorf("Normalize(%q) err = %v; want %v", tc.data, err, want)
 			}
 		})
 	}

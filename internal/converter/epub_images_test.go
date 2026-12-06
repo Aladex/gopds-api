@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 
 	"golang.org/x/image/bmp"
@@ -113,5 +114,54 @@ func TestBuildCover_StillMatchesTheBodyImageAfterNormalising(t *testing.T) {
 	}
 	if !cover.FromImages {
 		t.Fatal("the cover was stored separately from the identical body image")
+	}
+}
+
+// An SVG illustration is not written into the EPUB: it can carry script and
+// network references, which a reader, kindlegen or Amazon's conversion would
+// receive. The paragraph keeps its [image] placeholder, and the raster
+// illustrations beside it are kept byte for byte.
+func TestBuildImages_SVGIsDropped(t *testing.T) {
+	svg := []byte(`<!-- x --><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+	raster := bmpBytes(t)
+	jpegData := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 16)...)
+	doc := &FB2Document{
+		Body: &FB2BodySection{},
+		Binary: map[string]FB2Binary{
+			"a.svg": {Data: svg, MIME: "image/svg+xml"},
+			"b.bmp": {Data: raster, MIME: "image/bmp"},
+			"c.jpg": {Data: jpegData, MIME: "image/jpeg"},
+		},
+	}
+	images := buildImages(doc)
+	if img, ok := images["a.svg"]; ok {
+		t.Fatalf("an SVG was written into the EPUB as %s / %s", img.MediaType, img.Filename)
+	}
+	if len(images) != 2 || images["c.jpg"].MediaType != "image/jpeg" || !bytes.Equal(images["c.jpg"].Data, jpegData) ||
+		images["b.bmp"].MediaType != "image/png" {
+		t.Fatalf("the raster illustrations changed: %+v", images)
+	}
+	g := &EPUBGenerator{images: images}
+	var out strings.Builder
+	g.renderImage(&out, &FB2InlineElement{Attrs: map[string]string{"href": "#a.svg"}})
+	if out.String() != imagePlaceholderHTML {
+		t.Fatalf("the SVG reference rendered %q, want the placeholder", out.String())
+	}
+}
+
+// An SVG cover is no cover: the EPUB falls back to its first illustration,
+// as it does for any cover it cannot place.
+func TestBuildCover_SVGCoverFallsBackToTheFirstIllustration(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`)
+	images := buildImages(&FB2Document{Body: &FB2BodySection{}, Binary: map[string]FB2Binary{"pic": {Data: bmpBytes(t)}}})
+	cover := buildCover(&parser.BookFile{Cover: svg}, images)
+	if cover == nil {
+		t.Fatal("no cover at all; want the first illustration")
+	}
+	if !cover.FromImages || cover.Image.MediaType != "image/png" {
+		t.Fatalf("cover = %+v, want the first illustration", cover.Image)
+	}
+	if cover := buildCover(&parser.BookFile{Cover: svg}, nil); cover != nil {
+		t.Fatalf("an SVG became the cover: %+v", cover.Image)
 	}
 }

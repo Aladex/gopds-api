@@ -36,20 +36,12 @@ func (s *imageStore) Add(path string) (id string, ok bool) {
 	return s.load(path, "")
 }
 
-// reasonSVGCover is why an SVG cover is dropped: the design refuses SVG
-// covers, though fb2image accepts SVG illustrations.
-const reasonSVGCover = "SVG cover"
-
 // SetCover marks the image at path as the cover: it gets the id cover.<ext>
 // and is listed first. An image added before keeps the id it was given. An
-// SVG cover is refused and reported; the same file stays usable as an
-// illustration.
+// SVG is refused by fb2image.Normalize, as a cover and as an illustration,
+// and reported once, with the reason it gives.
 func (s *imageStore) SetCover(path string) (id string, ok bool) {
 	if known, seen := s.ids[path]; seen {
-		if known != "" && s.bins[path].ContentType == fb2image.MimeSVG {
-			s.rep.drop(DropImage, path, 0, reasonSVGCover)
-			return "", false
-		}
 		if known != "" {
 			s.cover = path
 		}
@@ -91,10 +83,6 @@ func (s *imageStore) load(path, base string) (string, bool) {
 	if err == nil {
 		var mime string
 		data, mime, err = fb2image.Normalize(data)
-		if err == nil && base == coverBase && mime == fb2image.MimeSVG {
-			s.rep.drop(DropImage, path, 0, reasonSVGCover)
-			return "", false
-		}
 		if err == nil {
 			ext := fb2image.ExtensionFor(mime)
 			if base == "" {
