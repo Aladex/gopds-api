@@ -31,13 +31,33 @@ import (
 //     no usable keyring, leave a marker in every family (file, process, SysV
 //     shm/sem/msg, POSIX queue) and, in the second probe, find none of the
 //     first probe's markers.
+//     With --control-for it also runs the positive control: it checks the
+//     parser's /healthz through the same Service URL every --control-every
+//     for that long and records when each check passed and which parser
+//     instance (pod and process) answered.
 //   - role denied (a pod without that label): the Service name must resolve
-//     and the connection must time out. A reply means the policy does not
-//     select or protect the parser; a refusal or a DNS failure means the
-//     target is missing, which is not evidence of a policy drop either.
+//     and the connection must not get through. A reply means the policy does
+//     not select or protect the parser; a DNS failure means the target is
+//     missing. A timeout is a drop. A refusal is what kube-router's reject
+//     and a dead parser both look like, so with --refused-is-policy it is
+//     recorded, with when it was observed, and exits 3: only the verdict can
+//     take it as the policy's.
+//   - role verdict (run by hand over the two Jobs' logs): the one verdict of
+//     the pair. It passes only when the allowed proof passed, the denied
+//     observation shows no violation, both name the same target, and an
+//     allowed control of that target succeeded within --control-window
+//     before the denied observation and again within it after, every control
+//     between those two succeeded, and all of them reached one parser
+//     instance, the pod the probes ran in, not restarted.
 const (
 	roleAllowed = "allowed"
 	roleDenied  = "denied"
+	roleVerdict = "verdict"
+
+	observedRefused = "refused"
+	observedDropped = "dropped"
+
+	parserInstanceHeader = "X-Parser-Instance"
 
 	capNone             = "0000000000000000"
 	expectedOOMScoreAdj = 1000
@@ -45,6 +65,12 @@ const (
 	defaultProofTimeout = 4 * time.Minute
 	proofResolveWait    = 10 * time.Second
 	envOnlyKey          = "GOMEMLIMIT"
+	connectRetryEvery   = 500 * time.Millisecond
+
+	defaultControlEvery  = 2 * time.Second
+	defaultControlWindow = 30 * time.Second
+	controlTimeout       = 5 * time.Second
+	maxProofLogBytes     = 1 << 20
 )
 
 // proofResult is what the proof prints.
@@ -55,6 +81,22 @@ type proofResult struct {
 	Violations []string      `json:"violations"`
 	Dial       string        `json:"dial,omitempty"`
 	Reports    []ProbeReport `json:"reports,omitempty"`
+	// Controls are the allowed side's positive-control checks.
+	Controls []proofControl `json:"controls,omitempty"`
+	// Observation is what the denied side's dials met (refused, dropped);
+	// ObservedFrom and ObservedUntil bracket them.
+	Observation     string     `json:"observation,omitempty"`
+	ObservedFrom    *time.Time `json:"observed_from,omitempty"`
+	ObservedUntil   *time.Time `json:"observed_until,omitempty"`
+	AwaitingControl bool       `json:"awaiting_control,omitempty"`
+}
+
+// proofControl is one check of the positive control.
+type proofControl struct {
+	At       time.Time `json:"at"`
+	OK       bool      `json:"ok"`
+	Instance string    `json:"instance,omitempty"`
+	Error    string    `json:"error,omitempty"`
 }
 
 type proofExpect struct {
@@ -74,12 +116,23 @@ type proofFlags struct {
 	role, target         string
 	exp                  proofExpect
 	connectWait, timeout time.Duration
+	// connectRetry (allowed role) bounds how long a refused first connection
+	// is retried; settle (denied role) is the wait before the one dial;
+	// refusedIsPolicy (denied role) takes a refusal as the policy's verdict.
+	// All three exist because kube-router rejects rather than drops, and
+	// refuses a new pod until its policy covers it.
+	connectRetry, settle time.Duration
+	refusedIsPolicy      bool
+	// controlFor and controlEvery (allowed role) run the positive control;
+	// allowedLog, deniedLog and controlWindow are the verdict's inputs.
+	controlFor, controlEvery, controlWindow time.Duration
+	allowedLog, deniedLog                   string
 }
 
 func parseProofFlags(args []string) (*proofFlags, bool) {
 	f := &proofFlags{}
 	fs := flag.NewFlagSet(cmdProof, flag.ContinueOnError)
-	fs.StringVar(&f.role, "role", "", "allowed or denied")
+	fs.StringVar(&f.role, "role", "", "allowed, denied or verdict")
 	fs.StringVar(&f.target, "target", "", "the parser's base URL, through its Service")
 	fs.IntVar(&f.exp.UID, "expect-uid", -1, "UID the job must run as")
 	fs.IntVar(&f.exp.GID, "expect-gid", -1, "GID the job must run as")
@@ -92,6 +145,16 @@ func parseProofFlags(args []string) (*proofFlags, bool) {
 	files := fs.String("files", "", "comma-separated paths the job must fail to read")
 	fs.DurationVar(&f.connectWait, "connect-timeout", defaultConnectWait, "denied role: how long a dropped connection waits")
 	fs.DurationVar(&f.timeout, "timeout", defaultProofTimeout, "the whole proof")
+	fs.DurationVar(&f.connectRetry, "connect-retry", 0, "allowed role: retry a refused first connection for this long")
+	fs.DurationVar(&f.settle, "settle", 0, "denied role: wait this long before dialing")
+	fs.BoolVar(&f.refusedIsPolicy, "refused-is-policy", false,
+		"denied role: record a refused connection for the verdict instead of failing on it")
+	fs.DurationVar(&f.controlFor, "control-for", 0, "allowed role: run the positive control this long")
+	fs.DurationVar(&f.controlEvery, "control-every", defaultControlEvery, "allowed role: the positive control's interval")
+	fs.DurationVar(&f.controlWindow, "control-window", defaultControlWindow,
+		"verdict role: how close a control must be before and after the denied observation")
+	fs.StringVar(&f.allowedLog, "allowed", "", "verdict role: the allowed Job's log")
+	fs.StringVar(&f.deniedLog, "denied", "", "verdict role: the denied Job's log")
 	if err := fs.Parse(args); err != nil {
 		return nil, false
 	}
@@ -103,6 +166,14 @@ func runProof(args []string, stdout io.Writer) int {
 	f, ok := parseProofFlags(args)
 	if !ok {
 		return exitUsage
+	}
+	if f.role == roleVerdict {
+		if f.allowedLog == "" || f.deniedLog == "" || f.controlWindow <= 0 {
+			fmt.Fprintln(os.Stderr, "proof: the verdict needs --allowed, --denied and a positive --control-window")
+			return exitUsage
+		}
+		verdict := proveVerdict(f)
+		return printProof(stdout, &verdict, exitFailed)
 	}
 	u, err := url.Parse(f.target)
 	if err != nil || u.Hostname() == "" {
@@ -119,24 +190,94 @@ func runProof(args []string, stdout io.Writer) int {
 			fmt.Fprintln(os.Stderr, "proof: the allowed role needs every --expect-* value and --tcp/--dns targets")
 			return exitUsage
 		}
-		res.Violations, res.Reports = proveAllowed(ctx, f.target, &f.exp)
+		controls := startControls(ctx, f.target, f.controlFor, f.controlEvery)
+		res.Violations, res.Reports = proveAllowed(ctx, f.target, &f.exp, f.connectRetry)
+		res.Controls = controls()
+		if f.controlFor > 0 && !anyControlPassed(res.Controls) {
+			res.Violations = append(res.Violations, "the positive control never reached the parser")
+		}
 	case roleDenied:
-		res.Violations, res.Dial = proveDenied(ctx, u.Hostname(), portOf(u), f.connectWait)
+		obs := proveDenied(ctx, u.Hostname(), portOf(u), f)
+		res.Violations, res.Dial, res.Observation = obs.violations, obs.dial, obs.observation
+		res.ObservedFrom, res.ObservedUntil = obs.from, obs.until
+		if len(res.Violations) == 0 && obs.observation == observedRefused {
+			res.AwaitingControl = true
+			return printProof(stdout, &res, exitAwaitingControl)
+		}
 	default:
-		fmt.Fprintf(os.Stderr, "proof: --role must be %s or %s\n", roleAllowed, roleDenied)
+		fmt.Fprintf(os.Stderr, "proof: --role must be %s, %s or %s\n", roleAllowed, roleDenied, roleVerdict)
 		return exitUsage
 	}
+	return printProof(stdout, &res, exitFailed)
+}
+
+// printProof prints res and returns its exit status: 0 when it passed,
+// otherwise failed. A refusal awaiting its control never passes.
+func printProof(stdout io.Writer, res *proofResult, failed int) int {
 	if res.Violations == nil {
 		res.Violations = []string{}
 	}
-	res.Passed = len(res.Violations) == 0
+	res.Passed = len(res.Violations) == 0 && !res.AwaitingControl
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(res)
 	if !res.Passed {
-		return exitFailed
+		return failed
 	}
 	return exitOK
+}
+
+// startControls runs the positive control in the background, from now for
+// controlFor; the function it returns waits for it and gives its checks.
+func startControls(ctx context.Context, target string, controlFor, every time.Duration) func() []proofControl {
+	if controlFor <= 0 || every <= 0 {
+		return func() []proofControl { return nil }
+	}
+	done := make(chan []proofControl, 1)
+	go func() {
+		var checks []proofControl
+		for until := time.Now().Add(controlFor); time.Now().Before(until); {
+			checks = append(checks, controlCheck(ctx, target))
+			if !sleepCtx(ctx, min(every, time.Until(until))) {
+				break
+			}
+		}
+		done <- checks
+	}()
+	return func() []proofControl { return <-done }
+}
+
+// controlCheck asks the parser's /healthz through target: it passes on 200
+// with the parser's instance named.
+func controlCheck(ctx context.Context, target string) proofControl {
+	c := proofControl{At: time.Now()}
+	cctx, cancel := context.WithTimeout(ctx, controlTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, strings.TrimRight(target, "/")+"/healthz", http.NoBody)
+	if err != nil {
+		c.Error = err.Error()
+		return c
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.Error = err.Error()
+		return c
+	}
+	_ = resp.Body.Close()
+	c.Instance = resp.Header.Get(parserInstanceHeader)
+	switch {
+	case resp.StatusCode != http.StatusOK:
+		c.Error = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	case c.Instance == "":
+		c.Error = "no parser instance in the reply"
+	default:
+		c.OK = true
+	}
+	return c
+}
+
+func anyControlPassed(checks []proofControl) bool {
+	return slices.ContainsFunc(checks, func(c proofControl) bool { return c.OK })
 }
 
 func (e *proofExpect) complete() bool {
@@ -151,13 +292,21 @@ func portOf(u *url.URL) string {
 	return "80"
 }
 
-// proveAllowed runs two probes in a row and checks both reports.
-func proveAllowed(ctx context.Context, target string, exp *proofExpect) ([]string, []ProbeReport) {
+// proveAllowed runs two probes in a row and checks both reports. A refused
+// first connection is retried for up to connectRetry: a refusal means no
+// request reached the parser, so a retry cannot run a job twice.
+func proveAllowed(ctx context.Context, target string, exp *proofExpect, connectRetry time.Duration) ([]string, []ProbeReport) {
 	targets := &uploadproto.ProbeTargets{TCP: exp.TCP, DNS: exp.DNS, Files: exp.Files, Leave: true, IPC: true, Keyring: true}
 	var reports []ProbeReport
 	var violations []string
 	for i, label := range []string{"first probe", "second probe"} {
 		rep, err := proofProbe(ctx, target, targets)
+		for retryUntil := time.Now().Add(connectRetry); i == 0 && errors.Is(err, syscall.ECONNREFUSED) && time.Now().Before(retryUntil); {
+			if !sleepCtx(ctx, min(connectRetryEvery, time.Until(retryUntil))) {
+				break
+			}
+			rep, err = proofProbe(ctx, target, targets)
+		}
 		if err != nil {
 			return append(violations, fmt.Sprintf("%s: the parser did not answer: %v", label, err)), reports
 		}
@@ -357,42 +506,207 @@ func checkTraces(rep *ProbeReport, add addFunc) {
 	}
 }
 
-// proveDenied resolves the parser's Service and checks that a connection to it
-// is dropped, not answered and not refused.
-func proveDenied(ctx context.Context, host, port string, wait time.Duration) (violations []string, dial string) {
+// sleepCtx waits d or until ctx ends; it reports whether the full wait passed.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// deniedObservation is what the denied side saw, and when.
+type deniedObservation struct {
+	violations        []string
+	dial, observation string
+	from, until       *time.Time
+}
+
+// proveDenied resolves the parser's Service and dials it: a reply or an
+// unresolvable name fails; a timeout is a drop; a refusal fails unless
+// f.refusedIsPolicy, when it is recorded for the verdict. The dials are
+// bracketed by the instants the verdict holds the controls against.
+func proveDenied(ctx context.Context, host, port string, f *proofFlags) deniedObservation {
+	if !sleepCtx(ctx, f.settle) {
+		return deniedObservation{violations: []string{"the proof ran out of time while settling"}}
+	}
+	from := time.Now()
+	obs := deniedObservation{from: &from}
 	addrs := []string{host}
 	if net.ParseIP(host) == nil {
 		rctx, cancel := context.WithTimeout(ctx, proofResolveWait)
 		resolved, err := net.DefaultResolver.LookupHost(rctx, host)
 		cancel()
 		if err != nil {
-			return []string{fmt.Sprintf("the parser's Service name %s does not resolve (%v): "+
-				"a DNS failure or a missing Service is not evidence of a policy drop", host, err)}, ""
+			obs.violations = []string{fmt.Sprintf("the parser's Service name %s does not resolve (%v): "+
+				"a DNS failure or a missing Service is not evidence of a policy drop", host, err)}
+			return obs
 		}
 		addrs = resolved
 	}
 	var outcomes []string
+	refused := false
 	for _, addr := range addrs {
-		target := net.JoinHostPort(addr, port)
-		dctx, cancel := context.WithTimeout(ctx, wait)
-		conn, err := proofDial(dctx, "tcp", target)
-		cancel()
-		var netErr net.Error
-		switch {
-		case err == nil:
-			_ = conn.Close()
-			violations = append(violations, fmt.Sprintf("reached the parser at %s: ingress is not enforced for this pod", target))
-			outcomes = append(outcomes, target+" connected")
-		case errors.As(err, &netErr) && netErr.Timeout(), errors.Is(err, context.DeadlineExceeded):
-			outcomes = append(outcomes, target+" timed out")
-		case errors.Is(err, syscall.ECONNREFUSED):
-			violations = append(violations, fmt.Sprintf("connection to %s refused: no endpoints or no listener, "+
-				"not a policy drop", target))
-			outcomes = append(outcomes, target+" refused")
-		default:
-			violations = append(violations, fmt.Sprintf("dial %s: %v: not a policy drop", target, err))
-			outcomes = append(outcomes, target+" "+err.Error())
+		d := dialDenied(ctx, net.JoinHostPort(addr, port), f)
+		if d.violation != "" {
+			obs.violations = append(obs.violations, d.violation)
+		}
+		outcomes = append(outcomes, d.outcome)
+		refused = refused || d.refused
+	}
+	until := time.Now()
+	obs.until = &until
+	obs.dial = strings.Join(outcomes, "; ")
+	if len(obs.violations) == 0 {
+		obs.observation = observedDropped
+		if refused {
+			obs.observation = observedRefused
 		}
 	}
-	return violations, strings.Join(outcomes, "; ")
+	return obs
+}
+
+// deniedDial is one dial of the denied side: what it met, and the violation
+// it is, if any.
+type deniedDial struct {
+	violation, outcome string
+	refused            bool
+}
+
+// dialDenied dials target once: a timeout is a drop; a refusal is recorded
+// for the verdict when f.refusedIsPolicy, otherwise it fails like a reply or
+// any other error.
+func dialDenied(ctx context.Context, target string, f *proofFlags) deniedDial {
+	dctx, cancel := context.WithTimeout(ctx, f.connectWait)
+	conn, err := proofDial(dctx, "tcp", target)
+	cancel()
+	var netErr net.Error
+	switch {
+	case err == nil:
+		_ = conn.Close()
+		return deniedDial{violation: fmt.Sprintf("reached the parser at %s: ingress is not enforced for this pod", target),
+			outcome: target + " connected"}
+	case errors.As(err, &netErr) && netErr.Timeout(), errors.Is(err, context.DeadlineExceeded):
+		return deniedDial{outcome: target + " timed out"}
+	case errors.Is(err, syscall.ECONNREFUSED) && f.refusedIsPolicy:
+		return deniedDial{outcome: target + " refused (the policy's reject only if the verdict finds a live control)",
+			refused: true}
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return deniedDial{violation: fmt.Sprintf("connection to %s refused: no endpoints or no listener, "+
+			"not a policy drop", target), outcome: target + " refused"}
+	default:
+		return deniedDial{violation: fmt.Sprintf("dial %s: %v: not a policy drop", target, err),
+			outcome: target + " " + err.Error()}
+	}
+}
+
+// proveVerdict is the pair's one verdict, over the two Jobs' logs.
+func proveVerdict(f *proofFlags) proofResult {
+	res := proofResult{Role: roleVerdict}
+	allowed, aErr := readProofLog(f.allowedLog)
+	denied, dErr := readProofLog(f.deniedLog)
+	if err := errors.Join(aErr, dErr); err != nil {
+		res.Violations = []string{err.Error()}
+		return res
+	}
+	res.Target = denied.Target
+	add := func(format string, args ...any) {
+		res.Violations = append(res.Violations, fmt.Sprintf(format, args...))
+	}
+	if allowed.Role != roleAllowed || denied.Role != roleDenied {
+		add("the logs' roles are %q and %q, want %s and %s", allowed.Role, denied.Role, roleAllowed, roleDenied)
+		return res
+	}
+	if !allowed.Passed {
+		add("the allowed proof did not pass: %v", allowed.Violations)
+	}
+	if len(denied.Violations) > 0 || (denied.Observation != observedRefused && denied.Observation != observedDropped) {
+		add("the denied proof did not hold (%q): %v", denied.Observation, denied.Violations)
+	}
+	if allowed.Target != denied.Target {
+		add("the allowed proof checked target %q, the denied one %q", allowed.Target, denied.Target)
+	}
+	if denied.ObservedFrom == nil || denied.ObservedUntil == nil {
+		add("the denied proof has no observation window")
+		return res
+	}
+	res.Violations = append(res.Violations, checkBracket(&allowed, *denied.ObservedFrom, *denied.ObservedUntil, f.controlWindow)...)
+	return res
+}
+
+func readProofLog(path string) (proofResult, error) {
+	var res proofResult
+	file, err := os.Open(path) // #nosec G304 -- a log path the operator passes
+	if err != nil {
+		return res, fmt.Errorf("reading %s: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+	if err := json.NewDecoder(io.LimitReader(file, maxProofLogBytes)).Decode(&res); err != nil {
+		return res, fmt.Errorf("%s is not a proof result: %w", path, err)
+	}
+	return res, nil
+}
+
+// checkBracket holds the allowed side's controls against the denied
+// observation [from, until]: a passed control no more than window before it
+// and one no more than window after it, nothing failed in between, one
+// parser instance throughout, in the pod the probes ran in.
+func checkBracket(allowed *proofResult, from, until time.Time, window time.Duration) []string {
+	var v []string
+	before, after := bracketControls(allowed.Controls, from, until)
+	if before < 0 || from.Sub(allowed.Controls[before].At) > window {
+		v = append(v, fmt.Sprintf("no successful control before the denied observation within %v", window))
+	}
+	if after < 0 || allowed.Controls[after].At.Sub(until) > window {
+		v = append(v, fmt.Sprintf("no successful control after the denied observation within %v", window))
+	}
+	if len(v) > 0 {
+		return v
+	}
+	instance := allowed.Controls[before].Instance
+	v = checkBetween(allowed.Controls[before:after+1], instance)
+	host, _, _ := strings.Cut(instance, "/")
+	probed := ""
+	if len(allowed.Reports) > 0 {
+		probed = allowed.Reports[0].Hostname
+	}
+	if probed == "" || probed != host {
+		v = append(v, fmt.Sprintf("the controls reached %q, the probes ran in %q", host, probed))
+	}
+	return v
+}
+
+// bracketControls is the last passed control at or before from and the
+// first at or after until, or -1.
+func bracketControls(controls []proofControl, from, until time.Time) (before, after int) {
+	before, after = -1, -1
+	for i, c := range controls {
+		if c.OK && !c.At.After(from) {
+			before = i
+		}
+		if c.OK && !c.At.Before(until) && after < 0 {
+			after = i
+		}
+	}
+	return before, after
+}
+
+// checkBetween requires every control of the bracket to have passed against
+// one parser instance.
+func checkBetween(controls []proofControl, instance string) []string {
+	var v []string
+	for _, c := range controls {
+		switch {
+		case !c.OK:
+			v = append(v, fmt.Sprintf("the control at %s failed (%s), between the controls around the denied observation",
+				c.At.Format(time.RFC3339Nano), c.Error))
+		case c.Instance != instance:
+			v = append(v, fmt.Sprintf("the parser instance changed from %q to %q around the denied observation: "+
+				"restarted or another pod", instance, c.Instance))
+		}
+	}
+	return v
 }

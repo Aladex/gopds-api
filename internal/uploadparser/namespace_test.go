@@ -104,7 +104,7 @@ func TestProofReadsARealDispatcher(t *testing.T) {
 		CPUSeconds: defaultChildCPUSeconds, MaxFileBytes: defaultChildMaxFileBytes, MaxProcs: maxProcs,
 		TCP: []string{"127.0.0.1:1"}, DNS: []string{"upload-proof.invalid"}, Files: []string{"/etc/shadow"},
 	}
-	violations, reports := proveAllowed(t.Context(), s.url, exp)
+	violations, reports := proveAllowed(t.Context(), s.url, exp, 0)
 	all := strings.Join(violations, "\n")
 	t.Logf("violations in this namespace:\n%s", all)
 	if len(reports) != 2 {

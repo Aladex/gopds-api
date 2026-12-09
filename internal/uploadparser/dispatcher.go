@@ -10,6 +10,8 @@ package uploadparser
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -76,8 +78,13 @@ const (
 	exitOK     = 0
 	exitFailed = 1
 	exitUsage  = 2
-	exitSetup  = 3
-	exitWrite  = 4
+	// exitAwaitingControl: the denied side recorded a refusal, which only the
+	// aggregate proof (role verdict) can take as the policy's reject.
+	exitAwaitingControl = 3
+
+	instanceNonceBytes = 8
+	exitSetup          = 3
+	exitWrite          = 4
 
 	classBadRequest       = "bad_request"
 	classProcessingFailed = "processing_failed"
@@ -109,6 +116,10 @@ type Dispatcher struct {
 	ownIPC  bool
 	slot    chan struct{}
 	healthy atomic.Bool
+	// instance names this parser: the pod (its hostname) and this process.
+	// /healthz reports it so the cluster proof can tell the parser it checked
+	// from a restarted or another one.
+	instance string
 	// wipe resets the scratch directory after every job; a field so a test
 	// can make it fail.
 	wipe func(dir string) error
@@ -122,12 +133,17 @@ func NewDispatcher(cfg *Config) (*Dispatcher, error) {
 	if err := hardenSelf(); err != nil {
 		return nil, err
 	}
+	instance, err := newInstance()
+	if err != nil {
+		return nil, err
+	}
 	d := &Dispatcher{
-		cfg:    *cfg,
-		self:   os.Getpid(),
-		ownIPC: os.Getpid() == 1,
-		slot:   make(chan struct{}, 1),
-		wipe:   resetScratch,
+		cfg:      *cfg,
+		self:     os.Getpid(),
+		ownIPC:   os.Getpid() == 1,
+		slot:     make(chan struct{}, 1),
+		wipe:     resetScratch,
+		instance: instance,
 	}
 	if _, err := sweepForeignProcesses(d.self); err != nil {
 		return nil, fmt.Errorf("initial process sweep: %w", err)
@@ -144,6 +160,20 @@ func NewDispatcher(cfg *Config) (*Dispatcher, error) {
 	return d, nil
 }
 
+// newInstance is <hostname>/<random>: a new process, so a restarted
+// container or another pod, gets another one.
+func newInstance() (string, error) {
+	host, err := os.Hostname()
+	if err != nil {
+		return "", fmt.Errorf("reading the hostname: %w", err)
+	}
+	nonce := make([]byte, instanceNonceBytes)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", fmt.Errorf("drawing the parser instance: %w", err)
+	}
+	return host + "/" + hex.EncodeToString(nonce), nil
+}
+
 // Healthy reports whether the dispatcher still accepts jobs. It turns false for
 // good after any cleanup failure: only a container restart brings it back.
 func (d *Dispatcher) Healthy() bool { return d.healthy.Load() }
@@ -153,6 +183,7 @@ func (d *Dispatcher) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/job", d.serveJob)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(parserInstanceHeader, d.instance)
 		if !d.Healthy() {
 			http.Error(w, "unhealthy", http.StatusServiceUnavailable)
 			return

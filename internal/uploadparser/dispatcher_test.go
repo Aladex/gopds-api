@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +27,11 @@ import (
 // binary, so it must behave like the gopds binary when called as a child.
 func TestMain(m *testing.M) {
 	registerTestOps()
+	if os.Getenv(refuseDialEnv) == "1" {
+		proofDial = func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == Command {
 		os.Exit(Main(os.Args[2:]))
 	}
@@ -495,5 +501,32 @@ func sendUnfinishedBody(t *testing.T, s *testServer, deadline time.Duration) {
 		}
 	case <-time.After(deadline + 2*time.Second):
 		t.Fatal("an unfinished body held the answer past the job deadline")
+	}
+}
+
+// /healthz names the parser instance: the pod (its hostname) and this
+// process, so a proof can tell one live parser from a restarted or another.
+func TestHealthNamesTheParserInstance(t *testing.T) {
+	instance := func(s *testServer) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.url+"/healthz", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.Header.Get(parserInstanceHeader)
+	}
+	one, other := newTestDispatcher(t, nil), newTestDispatcher(t, nil)
+	host, _ := os.Hostname()
+	first := instance(one)
+	if !strings.HasPrefix(first, host+"/") || len(first) <= len(host)+8 || instance(one) != first {
+		t.Fatalf("instance %q, want a stable %q/<random>", first, host)
+	}
+	if instance(other) == first {
+		t.Fatal("two dispatchers share an instance")
 	}
 }
