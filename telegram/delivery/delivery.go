@@ -28,6 +28,7 @@ import (
 	"gopds-api/database"
 	"gopds-api/logging"
 	"gopds-api/models"
+	"gopds-api/utils"
 
 	"github.com/go-pg/pg/v10"
 	"github.com/go-redis/redis"
@@ -53,8 +54,12 @@ const (
 	defaultChatActionEvery = 4500 * time.Millisecond // the action shows for 5 s
 	defaultShortWait       = 30 * time.Second
 	defaultNotSentBackoff  = 5 * time.Second
-	defaultPrepareTimeout  = 2 * time.Minute
-	defaultRetention       = 30 * 24 * time.Hour
+	// defaultPrepareTimeout is longer than the longest the site's conversion
+	// gate can keep a conversion — waiting for a place, then the work up to
+	// its deadline — by a small margin: a slow MOBI the site converts must
+	// also get through the bot, not fail on the bot's own clock first.
+	defaultPrepareTimeout = utils.ConversionLongest + 15*time.Second
+	defaultRetention      = 30 * 24 * time.Hour
 	// sweepsPerLease is how often within a lease the sweeper looks.
 	sweepsPerLease = 3
 )
@@ -94,7 +99,9 @@ type Config struct {
 	NotSentBackoff time.Duration
 	// MaxAttempts bounds the claims of one job.
 	MaxAttempts int
-	// PrepareTimeout bounds one conversion, kindlegen included.
+	// PrepareTimeout bounds one conversion, kindlegen included. It has to
+	// stay above utils.ConversionLongest, or the job gives up on conversions
+	// the site would have finished.
 	PrepareTimeout time.Duration
 	// Retention is how long finished jobs are kept.
 	Retention time.Duration

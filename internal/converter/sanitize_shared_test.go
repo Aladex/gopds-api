@@ -226,13 +226,13 @@ func TestSanitizerAgreementAcrossEntryPoints(t *testing.T) {
 		assertAgreementMetadata(t, "Parse", book)
 	})
 
-	t.Run("ParseFB2Complete", func(t *testing.T) {
-		doc, book, err := ParseFB2Complete(context.Background(), content, false)
+	t.Run("ParseFB2CompleteLimited", func(t *testing.T) {
+		doc, book, _, err := ParseFB2CompleteLimited(context.Background(), content, false, FB2ParseLimits{})
 		if err != nil {
-			t.Fatalf("ParseFB2Complete failed: %v", err)
+			t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 		}
-		assertAgreementMetadata(t, "ParseFB2Complete", book)
-		assertAgreementDocument(t, "ParseFB2Complete", doc)
+		assertAgreementMetadata(t, "ParseFB2CompleteLimited", book)
+		assertAgreementDocument(t, "ParseFB2CompleteLimited", doc)
 	})
 
 	t.Run("ParseFB2Body", func(t *testing.T) {

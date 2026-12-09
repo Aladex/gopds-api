@@ -331,7 +331,7 @@ func TestPreviewBuild_RefusesWhenTheRenderedBookPassesTheTotal(t *testing.T) {
 	// The packer accepts this book: its count never crosses the ceiling.
 	// Without that, the build's own sum would never be reached and this test
 	// would be about the packer instead.
-	doc, _, perr := converter.ParseFB2Complete(context.Background(), []byte(fb2), false)
+	doc, _, _, perr := converter.ParseFB2CompleteLimited(context.Background(), []byte(fb2), false, converter.FB2ParseLimits{})
 	if perr != nil {
 		t.Fatalf("parse: %v", perr)
 	}

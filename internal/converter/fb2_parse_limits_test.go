@@ -4,8 +4,8 @@ package converter
 // gates must stop the parse, not measure it. Every refusal test therefore
 // asserts on the processed-token counter, not on the error text — a parse
 // that walks the whole document and refuses afterwards produces the same
-// error and still spends the work the gates exist to protect. The unlimited
-// entries (the EPUB download path) must behave exactly as before.
+// error and still spends the work the gates exist to protect. Zero limits
+// must behave as the unlimited parse always did.
 
 import (
 	"context"
@@ -128,40 +128,36 @@ func TestParseFB2CompleteLimited_BinariesExactlyAtLimitPass(t *testing.T) {
 	}
 }
 
-// Zero limits mean unbounded, and the unbounded limited entry must agree with
-// the EPUB wrapper on the same document — the limited entry is the preview's
-// gate, not a second parser with its own idea of a book.
-func TestParseFB2CompleteLimited_ZeroLimitsMatchUnlimited(t *testing.T) {
-	doc := fb2DocWithParagraphs(20)
+// Zero limits mean unbounded: the one complete-parse entry walks the whole
+// document when it is given none, and counts every node on the way. There is
+// no second, unlimited entry to compare it with, so this is the pin that a
+// zero field is "off" and not some small default.
+func TestParseFB2CompleteLimited_ZeroLimitsAreUnbounded(t *testing.T) {
+	doc := fb2DocWithParagraphs(20) // 23 element nodes
 
-	docRef, bookRef, err := ParseFB2Complete(context.Background(), doc, false)
+	parsed, book, stats, err := ParseFB2CompleteLimited(context.Background(), doc, false, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete: %v", err)
+		t.Fatalf("the parse with zero limits: %v", err)
 	}
-	docLim, bookLim, stats, err := ParseFB2CompleteLimited(context.Background(), doc, false, FB2ParseLimits{})
-	if err != nil {
-		t.Fatalf("ParseFB2CompleteLimited with zero limits: %v", err)
+	if len(parsed.Body.Content) != 1 || len(parsed.Body.Content[0].Section.Content) != 20 {
+		t.Errorf("parsed %d paragraphs, want all 20", len(parsed.Body.Content[0].Section.Content))
 	}
-	if len(docLim.Body.Content) != len(docRef.Body.Content) {
-		t.Errorf("body content differs: limited %d items, unlimited %d", len(docLim.Body.Content), len(docRef.Body.Content))
-	}
-	if bookLim.Title != bookRef.Title {
-		t.Errorf("metadata differs: limited %q, unlimited %q", bookLim.Title, bookRef.Title)
+	if book == nil {
+		t.Error("the parse handed back no metadata")
 	}
 	if stats.Nodes != 23 {
 		t.Errorf("counted %d nodes, want the 23 the fixture holds", stats.Nodes)
 	}
 }
 
-// The EPUB path is the unlimited wrapper and must stay one: a document far
-// over the preview's node cap still parses. A mutation that moves the limits
-// into the shared loop without a zero-means-off convention fails here.
-func TestParseFB2Complete_StaysUnlimitedForTheEPUBPath(t *testing.T) {
-	doc := fb2DocWithParagraphs(5000) // 5003 element nodes, far over any preview cap
+// A document far over any cap still parses when no cap is given. A mutation
+// that moves a default into the zero struct fails here.
+func TestParseFB2CompleteLimited_StaysUnlimitedWithZeroLimits(t *testing.T) {
+	doc := fb2DocWithParagraphs(5000) // 5003 element nodes, far over any cap
 
-	parsed, _, err := ParseFB2Complete(context.Background(), doc, false)
+	parsed, _, _, err := ParseFB2CompleteLimited(context.Background(), doc, false, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("the EPUB path must stay unlimited: %v", err)
+		t.Fatalf("the zero limits must stay unlimited: %v", err)
 	}
 	if got := len(parsed.Body.Content[0].Section.Content); got != 5000 {
 		t.Errorf("parsed %d paragraphs, want all 5000", got)

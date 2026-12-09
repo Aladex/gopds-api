@@ -58,9 +58,9 @@ func writeBook(t *testing.T, b *Book) []byte {
 // parseComplete runs the app's download-path parser over fb2.
 func parseComplete(t *testing.T, fb2 []byte) (*converter.FB2Document, *parser.BookFile) {
 	t.Helper()
-	doc, meta, err := converter.ParseFB2Complete(context.Background(), fb2, true)
+	doc, meta, _, err := converter.ParseFB2CompleteLimited(context.Background(), fb2, true, converter.FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete: %v", err)
+		t.Fatalf("ParseFB2CompleteLimited: %v", err)
 	}
 	return doc, meta
 }
@@ -69,7 +69,7 @@ func TestWriteMinimalBookIsSchemaValid(t *testing.T) {
 	fb2 := writeBook(t, minimalBook())
 	validateXSD(t, fb2)
 
-	// ParseFB2Complete leaves FB2Document.Title empty; the book title comes
+	// ParseFB2CompleteLimited leaves FB2Document.Title empty; the book title comes
 	// back in the metadata it parses in the same pass.
 	doc, complete := parseComplete(t, fb2)
 	if complete.Title != "Война и мир" {
@@ -262,7 +262,7 @@ func assertAuthors(t *testing.T, fb2 []byte, want []parser.Author) {
 	t.Helper()
 	complete, scan := readAuthors(t, fb2)
 	if !reflect.DeepEqual(complete, want) {
-		t.Errorf("ParseFB2Complete authors = %+v, want %+v", complete, want)
+		t.Errorf("ParseFB2CompleteLimited authors = %+v, want %+v", complete, want)
 	}
 	if !reflect.DeepEqual(scan, want) {
 		t.Errorf("parser.Parse authors = %+v, want %+v", scan, want)

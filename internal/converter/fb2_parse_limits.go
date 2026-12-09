@@ -6,9 +6,11 @@ package converter
 // enforced inside the token loop — a document over the cap is refused at the
 // exceeding element, not after the whole tree is built.
 //
-// The unlimited entries keep their old signatures (ParseFB2Complete for the
-// EPUB download path, ParseFB2Body for the salvage fallback) and delegate
-// with zero limits; only the preview pipeline calls the limited entry.
+// ParseFB2Body, the salvage fallback's own entry, is unlimited and delegates
+// with zero limits. The preview pipeline, the site's EPUB and MOBI
+// conversions and the EPUB-to-FB2 converter's self-check all call the one
+// complete parse, with the limits each has measured for itself; zero limits
+// is no limit.
 
 import (
 	"encoding/xml"
@@ -33,8 +35,7 @@ var (
 )
 
 // FB2ParseLimits bounds the work one parse may do. A zero field disables the
-// corresponding gate: the unlimited entries pass a zero struct, which keeps
-// the EPUB download path behaving exactly as it did before the gates existed.
+// corresponding gate: the unlimited entries pass a zero struct.
 type FB2ParseLimits struct {
 	// MaxNodes caps element nodes (start-element tokens) in the whole
 	// document, metadata and binaries included.

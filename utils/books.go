@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"gopds-api/internal/archivestore"
@@ -24,6 +25,9 @@ type BookProcessor struct {
 	path     string
 	// read is the context of a request this book is read for, if there is one.
 	read context.Context
+	// wait is the context a wait for a place in the conversion gate follows,
+	// if it is not to be the one the conversion runs under.
+	wait context.Context
 }
 
 // ErrBookNotInArchive reports that the archive opened fine but holds no
@@ -41,9 +45,23 @@ func NewBookProcessor(filename, path string) *BookProcessor {
 
 // WithReadContext makes reading the book out of its archive follow ctx, so that
 // a request that ends, or a read that runs out of its budget, stops the read.
-// Only the read: a conversion keeps the context it was given, or none.
+// Only the read: the rest of a conversion keeps the context it was given, or
+// none. A conversion's read also ends with the conversion itself, and its
+// budget does not run while the conversion waits for a place in the gate.
 func (bp *BookProcessor) WithReadContext(ctx context.Context) *BookProcessor {
 	bp.read = ctx
+	return bp
+}
+
+// WithWaitContext makes waiting for a place in the conversion gate follow
+// ctx, so a request that ends while it waits gives its place up at once.
+//
+// Only the wait. Once a place is taken the conversion keeps the context it
+// was given, or none: a conversion is atomic — stopping one halfway frees its
+// place no sooner, since the work done is lost with it — and a closed client
+// pays only for the work done so far.
+func (bp *BookProcessor) WithWaitContext(ctx context.Context) *BookProcessor {
+	bp.wait = ctx
 	return bp
 }
 
@@ -106,12 +124,20 @@ func (bp *BookProcessor) open(ctx context.Context) (*archivestore.Entry, io.Read
 	return entry, rc, nil
 }
 
-// find locates the book through the archive store: the file on disk when
-// there is one, object storage otherwise.
+// find locates the book through the archive store for a plain read — FB2,
+// its zip — the file on disk when there is one, object storage otherwise.
+// The store gets the context the processor was given for its reads when it
+// has one, and the one it was asked with otherwise.
 func (bp *BookProcessor) find(ctx context.Context) (*archivestore.Entry, error) {
 	if bp.read != nil {
 		ctx = bp.read
 	}
+	return bp.findIn(ctx)
+}
+
+// findIn is find with the context for the store given outright, as a
+// conversion gives one it has composed itself.
+func (bp *BookProcessor) findIn(ctx context.Context) (*archivestore.Entry, error) {
 	entry, err := archivestore.Default().Find(ctx, bp.path, bp.filename)
 	if errors.Is(err, archivestore.ErrEntryNotFound) {
 		return nil, ErrBookNotInArchive
@@ -138,36 +164,68 @@ func (bp *BookProcessor) Epub() (io.ReadCloser, error) {
 	return bp.EpubContext(context.Background())
 }
 
-// EpubContext is Epub with the parse bound to ctx: a canceled or expired
-// context stops it.
+// EpubContext is Epub as one admitted conversion. It takes a place in the
+// site's conversion gate — or answers ErrConversionBusy and converts nothing
+// — parses under the gate's limits, and must finish within the gate's
+// deadline. ctx ending stops it too.
 func (bp *BookProcessor) EpubContext(ctx context.Context) (io.ReadCloser, error) {
-	fb2Content, err := bp.extractFB2(ctx)
+	epub, err := bp.convert(ctx, bp.epub)
 	if err != nil {
-		logging.Errorf("Failed to extract FB2 from archive %s: %v", bp.path, err)
+		if !errors.Is(err, ErrConversionBusy) && !errors.Is(err, ErrConversionLeft) {
+			logging.Errorf("Failed to generate EPUB for %s: %v", bp.filename, err)
+		}
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(epub)), nil
+}
+
+// convert runs one conversion through the site's gate. Before the conversion
+// queues for a place, the clock is stopped on the read's budget: the wait for
+// a place is not the store's time, and a book must not be refused by a
+// healthy bucket after a long queue. Inside the place the conversion is
+// given that paused read, to start again on its own context.
+func (bp *BookProcessor) convert(ctx context.Context, work conversion) ([]byte, error) {
+	var read archivestore.PausedRead
+	if bp.read != nil {
+		read = archivestore.Default().PauseRead(bp.read)
+	}
+	return throughTheGate(bp.waitFor(ctx), ctx, func(ctx context.Context) ([]byte, error) {
+		return work(ctx, read)
+	})
+}
+
+// conversion is one conversion's work, in the place the gate gave it and with
+// the read of its book as it was before the conversion queued.
+type conversion func(ctx context.Context, read archivestore.PausedRead) ([]byte, error)
+
+// epub is the EPUB conversion itself, in the place the gate gave it: the book
+// is read out of its archive, parsed in one pass (metadata and body together,
+// which is ~30-40% faster than parsing them separately) and packed. The
+// parse looks at ctx as it goes; after it, and between the stages of packing
+// (EPUBGenerator.Following), the conversion looks once more, so one whose
+// time ran out stops at the next stage's door.
+func (bp *BookProcessor) epub(ctx context.Context, read archivestore.PausedRead) ([]byte, error) {
+	fb2Content, err := bp.extractFB2(ctx, read)
+	if err != nil {
 		return nil, fmt.Errorf("failed to extract FB2: %w", err)
 	}
-
-	// Parse FB2 in one pass (both metadata and body structure)
-	// This is ~30-40% faster than parsing metadata and body separately.
-	//
-	// The site's download handlers pass context.Background() here: only the
-	// read above follows their request, so a conversion is atomic and a closed
-	// client pays only for the work done so far.
-	doc, bookFile, err := converter.ParseFB2Complete(ctx, fb2Content, true)
+	doc, bookFile, _, err := converter.ParseFB2CompleteLimited(ctx, fb2Content, true, conversionParseLimits)
 	if err != nil {
-		logging.Errorf("Failed to parse FB2 content for %s: %v", bp.filename, err)
 		return nil, fmt.Errorf("failed to parse FB2 content: %w", err)
 	}
-
-	// Generate EPUB archive
-	generator := converter.NewEPUBGenerator()
-	epubReader, err := generator.GenerateEPUB(doc, bookFile)
+	if ended := ctx.Err(); ended != nil {
+		return nil, fmt.Errorf("%w: the book was parsed after the conversion's time ran out", ended)
+	}
+	reader, err := converter.NewEPUBGenerator().Following(ctx).GenerateEPUB(doc, bookFile)
 	if err != nil {
-		logging.Errorf("Failed to generate EPUB for %s: %v", bp.filename, err)
 		return nil, fmt.Errorf("failed to generate EPUB: %w", err)
 	}
-
-	return epubReader, nil
+	defer reader.Close()
+	epub, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the generated EPUB: %w", err)
+	}
+	return epub, nil
 }
 
 // Mobi generates a MOBI file from the FB2 book using the conversion chain:
@@ -177,83 +235,138 @@ func (bp *BookProcessor) Mobi() (io.ReadCloser, error) {
 	return bp.MobiContext(context.Background())
 }
 
-// MobiContext is Mobi with kindlegen bound to ctx: a canceled or expired
-// context kills the subprocess, so a hung conversion cannot hold its caller
-// forever.
+// MobiContext is Mobi as one admitted conversion: the EPUB and the kindlegen
+// step share one place in the site's gate, so a slow kindlegen is what it
+// is — a conversion the site is busy with. The gate's deadline ends
+// kindlegen; ctx ending does too. With the gate full it answers
+// ErrConversionBusy and converts nothing.
 func (bp *BookProcessor) MobiContext(ctx context.Context) (io.ReadCloser, error) {
-	// Step 1: Generate EPUB from FB2
-	epubReader, err := bp.EpubContext(ctx)
+	mobi, err := bp.convert(ctx, bp.mobi)
 	if err != nil {
-		logging.Errorf("Failed to generate EPUB for MOBI conversion %s: %v", bp.filename, err)
+		if !errors.Is(err, ErrConversionBusy) && !errors.Is(err, ErrConversionLeft) {
+			logging.Errorf("Failed to convert %s to MOBI: %v", bp.filename, err)
+		}
+		return nil, err
+	}
+	logging.Infof("Successfully converted %s to MOBI via EPUB", bp.filename)
+	return io.NopCloser(bytes.NewReader(mobi)), nil
+}
+
+// mobi is the MOBI conversion itself: the EPUB, then kindlegen over it.
+func (bp *BookProcessor) mobi(ctx context.Context, read archivestore.PausedRead) ([]byte, error) {
+	epub, err := bp.epub(ctx, read)
+	if err != nil {
 		return nil, fmt.Errorf("failed to generate EPUB: %w", err)
 	}
-	defer epubReader.Close()
+	return MobiFromEPUB(ctx, epub, "", "", 0)
+}
 
-	// Step 2: Save EPUB to temporary file
-	tmpFilename := uuid.New().String()
-	epubTmpFile := tmpFilename + ".epub"
-	mobiTmpFile := tmpFilename + ".mobi"
+// waitFor is the context the wait for a place in the conversion gate follows:
+// the one the processor was given for it (WithWaitContext), or else the one
+// the conversion itself runs under.
+func (bp *BookProcessor) waitFor(ctx context.Context) context.Context {
+	if bp.wait != nil {
+		return bp.wait
+	}
+	return ctx
+}
 
-	// #nosec G304 -- a scratch file named after a freshly generated UUID,
-	// in the working directory. Nothing outside chooses the name.
-	epubFile, err := os.Create(epubTmpFile)
-	if err != nil {
-		logging.Errorf("Failed to create temp EPUB file for %s: %v", bp.filename, err)
-		return nil, fmt.Errorf("failed to create temp EPUB file: %w", err)
+// throughTheGate runs one conversion in the site's gate and hands back the
+// file it made: nil unless the gate admitted the conversion and it succeeded.
+// The wait for a place follows wait and the work follows ctx.
+func throughTheGate(wait, ctx context.Context, convert func(context.Context) ([]byte, error)) ([]byte, error) {
+	var out []byte
+	err := DefaultConversionGate.DoWhile(wait, ctx, func(ctx context.Context) error {
+		var err error
+		out, err = convert(ctx)
+		return err
+	})
+	return out, err
+}
+
+// scratchFileMode is how the two files a conversion writes for itself are
+// opened: for this process alone.
+const scratchFileMode = 0o600
+
+// MobiFromEPUB converts a complete EPUB to MOBI with kindlegen: the second
+// half of the FB2 → EPUB → MOBI chain, on its own for a caller that already
+// holds the EPUB.
+//
+// workDir is where the two scratch files go, "" for the working directory, as
+// the site has always used. kindlegen is the binary to run, "" for the first
+// one findKindlegen finds. maxBytes caps the result: a larger MOBI fails with
+// safeio.ErrTooLarge and is never buffered whole; 0 means safeio.MaxBookBytes.
+//
+// ctx ends kindlegen, which is what makes a conversion's deadline reach a
+// kindlegen that hangs. kindlegen exits non-zero on warnings as well as on
+// failure, so what decides is whether it wrote the file.
+func MobiFromEPUB(ctx context.Context, epub []byte, workDir, kindlegen string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = safeio.MaxBookBytes
+	}
+	if kindlegen == "" {
+		if kindlegen = findKindlegen(); kindlegen == "" {
+			return nil, errors.New("kindlegen binary not found")
+		}
 	}
 
-	// Copy EPUB content to temp file
-	if _, err = io.Copy(epubFile, epubReader); err != nil {
-		closeTmpFile(epubFile)
-		removeTmpFile(epubTmpFile)
-		logging.Errorf("Failed to write EPUB to temp file for %s: %v", bp.filename, err)
-		return nil, fmt.Errorf("failed to write EPUB: %w", err)
-	}
-	closeTmpFile(epubFile)
-
-	// Schedule cleanup of temp files
+	name := uuid.New().String()
+	epubTmpFile := filepath.Join(workDir, name+".epub")
+	mobiTmpFile := filepath.Join(workDir, name+".mobi")
 	defer func() {
 		removeTmpFile(epubTmpFile)
 		removeTmpFile(mobiTmpFile)
 	}()
 
-	// Step 3: Convert EPUB to MOBI using kindlegen
-	// Try to find kindlegen in common locations
-	kindlegenPath := findKindlegen()
-	if kindlegenPath == "" {
-		logging.Errorf("kindlegen binary not found for %s", bp.filename)
-		return nil, fmt.Errorf("kindlegen binary not found")
+	// #nosec G304 -- a scratch file named after a freshly generated UUID, in
+	// workDir. Nothing outside chooses either the name or the directory.
+	if err := os.WriteFile(epubTmpFile, epub, scratchFileMode); err != nil {
+		return nil, fmt.Errorf("failed to create temp EPUB file: %w", err)
 	}
 
-	// #nosec G204 -- kindlegenPath comes from findKindlegen, which only
-	// ever returns one of a fixed list of locations or a PATH lookup. The
-	// arguments are generated temporary filenames.
-	cmd := exec.CommandContext(ctx, kindlegenPath, epubTmpFile, "-o", tmpFilename+".mobi")
+	// kindlegen names its output relative to where it runs, so it runs in
+	// workDir and is given the bare file names. A binary named relative to
+	// the site's working directory is resolved before the directory changes.
+	if workDir != "" && !filepath.IsAbs(kindlegen) {
+		if abs, err := filepath.Abs(kindlegen); err == nil {
+			kindlegen = abs
+		}
+	}
+	// #nosec G204 -- the caller names the binary: the site passes what
+	// findKindlegen found (a fixed list of locations or a PATH lookup), and
+	// nothing from a request reaches it. The arguments are the two scratch
+	// files just named.
+	cmd := exec.CommandContext(ctx, kindlegen, name+".epub", "-o", name+".mobi")
+	cmd.Dir = workDir
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("kindlegen stopped: %w", ctx.Err())
 		}
-		// kindlegen returns exit code 1 even on successful conversion with warnings
-		// Check if MOBI file was actually created
 		if _, statErr := os.Stat(mobiTmpFile); os.IsNotExist(statErr) {
-			logging.Errorf("kindlegen failed to convert EPUB to MOBI for %s: %v", bp.filename, err)
 			return nil, fmt.Errorf("kindlegen conversion failed: %w", err)
 		}
-		// MOBI was created despite non-zero exit code (warnings)
-		logging.Infof("kindlegen completed with warnings for %s", bp.filename)
+		// kindlegen returns exit code 1 on a conversion that succeeded with
+		// warnings; the file is there, and good.
+		logging.Infof("kindlegen completed with warnings")
 	}
 
-	// Step 4: Read the generated MOBI file
-	// #nosec G304 -- the file kindlegen was just told to write, named
-	// after the same generated UUID.
-	mobiFile, err := os.Open(mobiTmpFile)
+	mobi, err := readMOBI(mobiTmpFile, maxBytes)
 	if err != nil {
-		logging.Errorf("Failed to open generated MOBI file for %s: %v", bp.filename, err)
+		return nil, err
+	}
+	return mobi, nil
+}
+
+// readMOBI reads the file kindlegen wrote, under the caller's limit.
+func readMOBI(path string, maxBytes int64) ([]byte, error) {
+	// #nosec G304 -- the file kindlegen was just told to write, named after
+	// the same generated UUID.
+	file, err := os.Open(path)
+	if err != nil {
 		return nil, fmt.Errorf("failed to open MOBI file: %w", err)
 	}
-
-	logging.Infof("Successfully converted %s to MOBI via EPUB", bp.filename)
-	return mobiFile, nil
+	defer closeTmpFile(file)
+	return safeio.ReadAll(file, maxBytes)
 }
 
 func (bp *BookProcessor) FB2() (io.ReadCloser, error) {
@@ -337,8 +450,14 @@ func (bp *BookProcessor) Zip(df string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(buf.Bytes())), nil
 }
 
-func (bp *BookProcessor) extractFB2(ctx context.Context) ([]byte, error) {
-	entry, err := bp.find(ctx)
+// extractFB2 reads the book out of its archive. The store is given the
+// conversion's context with the read resumed on it: a read with the budget it
+// had left before the conversion queued, ending when the conversion ends or
+// when the one that asked for the read went away.
+func (bp *BookProcessor) extractFB2(ctx context.Context, read archivestore.PausedRead) ([]byte, error) {
+	readCtx, done := archivestore.Default().ResumeRead(read, ctx)
+	defer done()
+	entry, err := bp.findIn(readCtx)
 	if err != nil {
 		return nil, err
 	}

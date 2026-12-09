@@ -279,7 +279,7 @@ func parseNav(t *testing.T, files map[string][]byte) []tocEntry {
 }
 
 // TestEpubConversion_FullPath is the download-safety regression test: it
-// walks the exact production path FB2 bytes → ParseFB2Complete → GenerateEPUB
+// walks the exact production path FB2 bytes → ParseFB2CompleteLimited → GenerateEPUB
 // and verifies that no content is lost, duplicated, or reordered, that the
 // table of contents points at the right chapters, that every internal link
 // in every file resolves, and that images keep their bytes and type. The

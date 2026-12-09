@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gopds-api/internal/archivestore"
+	"gopds-api/internal/conversiontest"
 	"gopds-api/internal/objectstore/s3test"
 	"gopds-api/models"
 
@@ -86,4 +87,55 @@ func TestEPUBWithinItsBudget(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, data)
 	assert.Equal(t, 3, server.Requests(), "HEAD, the directory and the book")
+}
+
+// readBudget is the archive's read budget of the test of a queue wait, and
+// readBudgetWait is longer than it and far shorter than the queue's cap: a
+// send queued for that long must still read its book when admitted.
+const (
+	readBudget     = 300 * time.Millisecond
+	readBudgetWait = 400 * time.Millisecond
+)
+
+// The archive's read budget is the store's time, and a wait for a place in
+// the conversion gate is not the store's: the budget is stopped while a send
+// is queued. Otherwise a send queued for longer than the budget is answered
+// conversion_failed, for a healthy bucket, once it is admitted.
+func TestEPUBOfKeepsTheReadBudgetAcrossAQueueWait(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		queue bool
+	}{{"without a queue", false}, {"queued longer than the budget", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			server := bucketWithOneBook(t, readBudget)
+			server.SetDelay(0)
+			if !c.queue {
+				_, data, err := EPUBOf(1, 1<<20)
+				require.NoError(t, err)
+				assert.NotEmpty(t, data)
+				return
+			}
+			gate, release := conversiontest.FullDefault(t, 1, 1)
+
+			done := make(chan error, 1)
+			var data []byte
+			go func() {
+				_, d, err := EPUBOf(1, 1<<20)
+				data = d
+				done <- err
+			}()
+			require.Eventually(t, func() bool { return gate.Waiting() == 1 }, 5*time.Second, time.Millisecond)
+			time.Sleep(readBudgetWait)
+			require.Equal(t, 1, gate.Waiting(), "the send did not stay queued")
+			release()
+
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+				assert.NotEmpty(t, data)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the conversion did not finish")
+			}
+		})
+	}
 }

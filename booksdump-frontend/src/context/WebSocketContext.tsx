@@ -265,14 +265,19 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
                     document.body.removeChild(iframe);
                 };
             } else if (message.status === 'error') {
-                dispatch({
-                    type: 'ADD_CONVERSION_ERROR',
-                    payload: {
-                        bookID,
-                        format,
-                        message: String(message.error || 'Conversion failed'),
-                    },
-                });
+                const error: {
+                    bookID: number;
+                    format: string;
+                    message: string;
+                    code?: string;
+                } = { bookID, format, message: String(message.error || 'Conversion failed') };
+                // The server's own word for what went wrong, when it has one:
+                // `busy` means it did not admit the conversion at all, and the
+                // backdrop has a sentence for it in the reader's language.
+                if (typeof message.code === 'string') {
+                    error.code = message.code;
+                }
+                dispatch({ type: 'ADD_CONVERSION_ERROR', payload: error });
             }
         },
         [dispatch],

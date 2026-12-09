@@ -725,7 +725,7 @@ func TestDecodeToUTF8_DamagedPrologAcceptedOnAllPaths(t *testing.T) {
 }
 
 // The hostile-prolog performance pin lives in the converter package as
-// TestParseFB2Complete_DamagedPrologPipelineBudget: the guarantee the
+// TestParseFB2CompleteLimited_DamagedPrologPipelineBudget: the guarantee the
 // thirteenth iteration needs covers the whole pipeline (charset stage, every
 // sanitizer, the decoder and the refusal), not this stage alone.
 

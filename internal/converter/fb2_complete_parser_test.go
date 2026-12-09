@@ -10,13 +10,13 @@ import (
 	"gopds-api/internal/parser"
 )
 
-// TestParseFB2Complete_Basic tests basic combined parsing
-func TestParseFB2Complete_Basic(t *testing.T) {
+// TestParseFB2CompleteLimited_Basic tests basic combined parsing
+func TestParseFB2CompleteLimited_Basic(t *testing.T) {
 	data := loadTestData(t, "simple.fb2")
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, true)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete failed: %v", err)
+		t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 	}
 
 	if doc == nil {
@@ -42,9 +42,9 @@ func TestParseFB2Complete_Basic(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_CompareWithSeparateParsing tests that combined parsing
+// TestParseFB2CompleteLimited_CompareWithSeparateParsing tests that combined parsing
 // produces identical results to separate metadata + body parsing
-func TestParseFB2Complete_CompareWithSeparateParsing(t *testing.T) {
+func TestParseFB2CompleteLimited_CompareWithSeparateParsing(t *testing.T) {
 	testFiles := []string{
 		"simple.fb2",
 		"formatting.fb2",
@@ -58,9 +58,9 @@ func TestParseFB2Complete_CompareWithSeparateParsing(t *testing.T) {
 			data := loadTestData(t, filename)
 
 			// Combined parsing
-			docCombined, bookFileCombined, err := ParseFB2Complete(context.Background(), data, true)
+			docCombined, bookFileCombined, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 			if err != nil {
-				t.Fatalf("ParseFB2Complete failed: %v", err)
+				t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 			}
 
 			// Separate parsing (old way)
@@ -128,13 +128,13 @@ func TestParseFB2Complete_CompareWithSeparateParsing(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_WithCover tests parsing with cover extraction
-func TestParseFB2Complete_WithCover(t *testing.T) {
+// TestParseFB2CompleteLimited_WithCover tests parsing with cover extraction
+func TestParseFB2CompleteLimited_WithCover(t *testing.T) {
 	data := loadTestData(t, "images_notes.fb2")
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, true)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete failed: %v", err)
+		t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 	}
 
 	// Check that images were parsed in body
@@ -147,13 +147,13 @@ func TestParseFB2Complete_WithCover(t *testing.T) {
 	t.Logf("Cover extracted: %v bytes", len(bookFile.Cover))
 }
 
-// TestParseFB2Complete_WithoutCover tests parsing without cover extraction
-func TestParseFB2Complete_WithoutCover(t *testing.T) {
+// TestParseFB2CompleteLimited_WithoutCover tests parsing without cover extraction
+func TestParseFB2CompleteLimited_WithoutCover(t *testing.T) {
 	data := loadTestData(t, "images_notes.fb2")
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, false)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, false, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete failed: %v", err)
+		t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 	}
 
 	// Body images should still be parsed
@@ -167,13 +167,13 @@ func TestParseFB2Complete_WithoutCover(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_Cyrillic tests combined parsing with cyrillic content
-func TestParseFB2Complete_Cyrillic(t *testing.T) {
+// TestParseFB2CompleteLimited_Cyrillic tests combined parsing with cyrillic content
+func TestParseFB2CompleteLimited_Cyrillic(t *testing.T) {
 	data := loadTestData(t, "cyrillic.fb2")
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, true)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete failed: %v", err)
+		t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 	}
 
 	// Check metadata
@@ -192,15 +192,15 @@ func TestParseFB2Complete_Cyrillic(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_MalformedXML tests handling of malformed XML
-func TestParseFB2Complete_MalformedXML(t *testing.T) {
+// TestParseFB2CompleteLimited_MalformedXML tests handling of malformed XML
+func TestParseFB2CompleteLimited_MalformedXML(t *testing.T) {
 	data := loadTestData(t, "malformed.fb2")
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, true)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 
 	// Should handle gracefully after sanitization
 	if err != nil {
-		t.Logf("ParseFB2Complete returned error for malformed XML: %v", err)
+		t.Logf("ParseFB2CompleteLimited returned error for malformed XML: %v", err)
 		return
 	}
 
@@ -209,8 +209,8 @@ func TestParseFB2Complete_MalformedXML(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_EmptyBody tests handling of FB2 without body
-func TestParseFB2Complete_EmptyBody(t *testing.T) {
+// TestParseFB2CompleteLimited_EmptyBody tests handling of FB2 without body
+func TestParseFB2CompleteLimited_EmptyBody(t *testing.T) {
 	xmlContent := []byte(`<?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
   <description>
@@ -225,11 +225,11 @@ func TestParseFB2Complete_EmptyBody(t *testing.T) {
   </description>
 </FictionBook>`)
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), xmlContent, false)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), xmlContent, false, FB2ParseLimits{})
 
 	// Should handle gracefully
 	if err != nil {
-		t.Logf("ParseFB2Complete returned error for empty body: %v", err)
+		t.Logf("ParseFB2CompleteLimited returned error for empty body: %v", err)
 	}
 
 	if doc == nil || bookFile == nil {
@@ -246,26 +246,26 @@ func TestParseFB2Complete_EmptyBody(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_InvalidXML pins the thirteenth-iteration refusal for
+// TestParseFB2CompleteLimited_InvalidXML pins the thirteenth-iteration refusal for
 // input with no XML elements at all: a typed ErrNotFictionBook, never a
 // silently empty book.
-func TestParseFB2Complete_InvalidXML(t *testing.T) {
+func TestParseFB2CompleteLimited_InvalidXML(t *testing.T) {
 	xmlContent := []byte(`This is not XML at all!`)
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), xmlContent, false)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), xmlContent, false, FB2ParseLimits{})
 	if !errors.Is(err, ErrNotFictionBook) {
 		t.Fatalf("expected a typed ErrNotFictionBook for non-XML input, got document %+v, book %+v, error %v",
 			doc, bookFile, err)
 	}
 }
 
-// TestParseFB2Complete_SpecialElements tests parsing of special FB2 elements
-func TestParseFB2Complete_SpecialElements(t *testing.T) {
+// TestParseFB2CompleteLimited_SpecialElements tests parsing of special FB2 elements
+func TestParseFB2CompleteLimited_SpecialElements(t *testing.T) {
 	data := loadTestData(t, "special_elements.fb2")
 
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, true)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 	if err != nil {
-		t.Fatalf("ParseFB2Complete failed: %v", err)
+		t.Fatalf("ParseFB2CompleteLimited failed: %v", err)
 	}
 
 	// Check body has special elements
@@ -309,13 +309,21 @@ func TestParseFB2Complete_SpecialElements(t *testing.T) {
 	}
 }
 
-// TestParseFB2Complete_ForeignRootFailsBeforeSyntaxError pins the
+// parseError is the complete parse without limits, reduced to its error: all
+// that the tests of refusals and of cancellation need.
+func parseError(ctx context.Context, content []byte) error {
+	_, _, stats, err := ParseFB2CompleteLimited(ctx, content, false, FB2ParseLimits{})
+	_ = stats
+	return err
+}
+
+// TestParseFB2CompleteLimited_ForeignRootFailsBeforeSyntaxError pins the
 // thirteenth-iteration order of verdicts: the root check fires on the first
 // element the decoder produces, so a foreign root is refused with the typed
 // ErrNotFictionBook even when a syntax error waits further down the stream.
-func TestParseFB2Complete_ForeignRootFailsBeforeSyntaxError(t *testing.T) {
+func TestParseFB2CompleteLimited_ForeignRootFailsBeforeSyntaxError(t *testing.T) {
 	in := []byte(`<?xml version="1.0" encoding="utf-8"?><notabook><![CDATA[never closed`)
-	_, _, err := ParseFB2Complete(context.Background(), in, false)
+	err := parseError(context.Background(), in)
 	if !errors.Is(err, ErrNotFictionBook) {
 		t.Errorf("expected a typed ErrNotFictionBook from the root check, got %v", err)
 	}
@@ -324,17 +332,17 @@ func TestParseFB2Complete_ForeignRootFailsBeforeSyntaxError(t *testing.T) {
 // A context already canceled before the call must surface as a cancel error,
 // not as a parsed document. The check fires inside the token loop, so the
 // fixture has to be long enough for the loop to reach the check at least once.
-func TestParseFB2Complete_CanceledBeforeReturnsCanceled(t *testing.T) {
+func TestParseFB2CompleteLimited_CanceledBeforeReturnsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := ParseFB2Complete(ctx, bigFB2(4000), false)
+	err := parseError(ctx, bigFB2(4000))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want a wrapping of context.Canceled", err)
 	}
 }
 
 // A cancel that arrives while the loop is running must stop before the end of
-// the document. The main token loop of ParseFB2Complete is the long part of
+// the document. The main token loop of ParseFB2CompleteLimited is the long part of
 // the work, so the ctx check has to live there — pushing the cancellation
 // into the fallback (which calls ParseFB2Body) is not enough, because the
 // fallback only runs when the main decoder errors out, which it never does
@@ -343,14 +351,13 @@ func TestParseFB2Complete_CanceledBeforeReturnsCanceled(t *testing.T) {
 //
 // Timing test, like for ParseFB2Body: enough tokens that the loop cannot
 // finish inside the cancel window.
-func TestParseFB2Complete_CancelMidParseStopsBeforeEnd(t *testing.T) {
+func TestParseFB2CompleteLimited_CancelMidParseStopsBeforeEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := ParseFB2Complete(ctx, bigFB2(50000), false)
-		done <- err
+		done <- parseError(ctx, bigFB2(50000))
 	}()
 
 	// Let the parser chew through some tokens before the cancel reaches the
@@ -364,7 +371,7 @@ func TestParseFB2Complete_CancelMidParseStopsBeforeEnd(t *testing.T) {
 			t.Fatalf("err = %v, want a wrapping of context.Canceled", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("ParseFB2Complete did not return within 10s of cancel")
+		t.Fatal("ParseFB2CompleteLimited did not return within 10s of cancel")
 	}
 }
 
@@ -372,9 +379,9 @@ func TestParseFB2Complete_CancelMidParseStopsBeforeEnd(t *testing.T) {
 // was added. Regression guard — if a future change makes the ctx check
 // misfire on a live ctx, or otherwise perturbs the parsing path, the
 // structural assertions the suite already makes catch it.
-func TestParseFB2Complete_LiveContextMatchesBaseline(t *testing.T) {
+func TestParseFB2CompleteLimited_LiveContextMatchesBaseline(t *testing.T) {
 	data := loadTestData(t, "simple.fb2")
-	doc, bookFile, err := ParseFB2Complete(context.Background(), data, true)
+	doc, bookFile, _, err := ParseFB2CompleteLimited(context.Background(), data, true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatalf("a live ctx must not produce an error: %v", err)
 	}

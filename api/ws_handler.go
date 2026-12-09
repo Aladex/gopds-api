@@ -14,6 +14,7 @@ import (
 	"gopds-api/logging"
 	"gopds-api/middlewares"
 	"gopds-api/services"
+	"gopds-api/utils"
 )
 
 // UnifiedWebSocketHandler handles WebSocket connections for all users.
@@ -111,6 +112,13 @@ const (
 
 	wsFormatMobi = "mobi"
 	wsFormatEpub = "epub"
+
+	// conversionCodeBusy answers a conversion the site's gate did not admit.
+	// The front end turns it into «the server is busy, try again in a minute».
+	conversionCodeBusy = "busy"
+	// conversionBusyError is the same answer for a front end that predates
+	// the code and shows the error string: one that reads as a sentence.
+	conversionBusyError = "The server is busy, try again in a minute"
 )
 
 // wsSend delivers one reply frame unless the connection is already going
@@ -424,9 +432,19 @@ func sendConversionReply(bookID int64, format string, notifyChan chan []byte, do
 	}
 
 	if err != nil {
-		logging.Errorf("Failed to convert book %d to %s: %v", bookID, format, err)
-		result[wsKeyStatus] = jsonKeyError
-		result[jsonKeyError] = err.Error()
+		if errors.Is(err, utils.ErrConversionBusy) {
+			// Not a failure of the book: the site's conversions were all
+			// spoken for. The code lets the interface say so; the error
+			// string stands in for a front end that predates the code.
+			logging.Infof("Book %d to %s: not converted, the conversion gate is full", bookID, format)
+			result[wsKeyStatus] = jsonKeyError
+			result[wsKeyCode] = conversionCodeBusy
+			result[jsonKeyError] = conversionBusyError
+		} else {
+			logging.Errorf("Failed to convert book %d to %s: %v", bookID, format, err)
+			result[wsKeyStatus] = jsonKeyError
+			result[jsonKeyError] = err.Error()
+		}
 	} else {
 		result[wsKeyStatus] = "ready"
 	}

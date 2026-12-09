@@ -285,7 +285,7 @@ func TestConvertGeneratorEPUB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, meta, err := converter.ParseFB2Complete(context.Background(), src, true)
+	doc, meta, _, err := converter.ParseFB2CompleteLimited(context.Background(), src, true, converter.FB2ParseLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}

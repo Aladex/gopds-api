@@ -21,7 +21,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 
 const state: {
     convertingBooks: { bookID: number; format: string }[];
-    conversionErrors: { bookID: number; format: string; message: string }[];
+    conversionErrors: { bookID: number; format: string; message: string; code?: string }[];
 } = { convertingBooks: [], conversionErrors: [] };
 const dispatch = vi.fn();
 vi.mock('@/context/BookConversionContext', () => ({
@@ -112,5 +112,23 @@ describe('ConversionBackdrop', () => {
             type: 'REMOVE_CONVERSION_ERROR',
             payload: { bookID: 2, format: 'mobi' },
         });
+    });
+
+    // The server refuses a conversion while every place in its conversion
+    // gate is taken, and says so with a code. That is not the book failing:
+    // the reader gets a sentence of their own language, not the server's.
+    it('says the server is busy for a conversion it refused', async () => {
+        state.conversionErrors = [
+            {
+                bookID: 1,
+                format: 'mobi',
+                message: 'The server is busy, try again in a minute',
+                code: 'busy',
+            },
+        ];
+        render(<ConversionBackdrop />);
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+        expect(toast.error).toHaveBeenCalledWith('conversionBusy', expect.anything());
     });
 });

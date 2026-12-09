@@ -11,6 +11,7 @@ import (
 	"gopds-api/logging"
 	"gopds-api/models"
 	"gopds-api/telegram/tgapi"
+	"gopds-api/utils"
 
 	"github.com/go-pg/pg/v10"
 	"github.com/go-telegram/bot"
@@ -66,7 +67,7 @@ func (s *Service) run(parent context.Context, job *models.TelegramDelivery) {
 			return
 		}
 	}
-	file, ok := s.prepare(ctx, job, book, h.lease, n)
+	file, ok := s.prepare(ctx, job, book, h, n)
 	if !ok {
 		return
 	}
@@ -172,9 +173,8 @@ func (s *Service) remember(ctx context.Context, job *models.TelegramDelivery, do
 
 // prepare produces the job's file, closing the job when it cannot be made or
 // may not be sent; false when the job is done with.
-func (s *Service) prepare(
-	ctx context.Context, job *models.TelegramDelivery, book *models.Book, lease database.DeliveryLease, n *notifier,
-) (File, bool) {
+func (s *Service) prepare(ctx context.Context, job *models.TelegramDelivery, book *models.Book, h *hold, n *notifier) (File, bool) {
+	lease := h.lease
 	prepCtx, prepCancel := context.WithTimeout(ctx, s.cfg.PrepareTimeout)
 	file, err := s.cfg.Prepare(prepCtx, book, job.Format, s.cfg.UploadLimit)
 	prepCancel()
@@ -186,6 +186,11 @@ func (s *Service) prepare(
 		s.finish(ctx, lease, n, models.OutcomeTooLarge)
 	case errors.Is(err, ErrFileMissing):
 		s.finish(ctx, lease, n, models.OutcomeNotFound)
+	case errors.Is(err, utils.ErrConversionBusy):
+		// Every place in the site's conversion gate was taken. Not this
+		// book's failure, and not final: the job goes back, as one the
+		// library could not read, and is prepared again.
+		s.retryLater(ctx, job, h, n)
 	case err != nil:
 		logging.Warnf("Delivery: job %d: preparing book %d as %s: %v", job.ID, job.BookID, job.Format, err)
 		s.finish(ctx, lease, n, models.OutcomeConversionFailed)

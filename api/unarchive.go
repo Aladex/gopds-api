@@ -47,6 +47,7 @@ var readyChannels sync.Map // Temporary storage for mobi files
 // @Failure 400 {object} httputil.HTTPError "Bad request - invalid input parameters"
 // @Failure 403 {object} httputil.HTTPError "Forbidden - access denied"
 // @Failure 404 {object} httputil.HTTPError "Not found - book not found"
+// @Failure 503 {object} httputil.HTTPError "Service unavailable - storage is down or every conversion is busy, retry later"
 // @Failure 500 {object} httputil.HTTPError "Internal server error"
 // @Router /files/books/get [get]
 func GetBookFile(c *gin.Context) {
@@ -74,7 +75,13 @@ func GetBookFile(c *gin.Context) {
 		return
 	}
 
-	bp := utils.NewBookProcessor(book.FileName, zipPath).WithReadContext(readCtx)
+	bp := utils.NewBookProcessor(book.FileName, zipPath).
+		WithReadContext(readCtx).
+		// The wait for a place in the conversion gate follows the request: a
+		// client that went away leaves the queue at once, and costs the site
+		// nothing. The conversion itself does not follow it — see
+		// WithWaitContext: a conversion is atomic.
+		WithWaitContext(c.Request.Context())
 
 	var rc io.ReadCloser
 	switch format {

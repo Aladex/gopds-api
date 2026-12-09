@@ -7,6 +7,9 @@ import { BouncingDots } from '@/shared/ui/bouncing-dots';
 
 import { useBookConversion } from '@/context/BookConversionContext';
 
+/** CONVERSION_REFUSED is the server's code for a conversion it did not admit. */
+const CONVERSION_REFUSED = 'busy';
+
 /**
  * ConversionBackdrop covers the catalogue while a book is being converted.
  *
@@ -35,7 +38,9 @@ function ConversionBackdrop() {
      */
     useEffect(() => {
         state.conversionErrors.forEach((err) => {
-            toast.error(err.message, {
+            // A conversion the server did not admit is not the book failing:
+            // its code says so, and the reader gets a sentence to try again.
+            toast.error(err.code === CONVERSION_REFUSED ? t('conversionBusy') : err.message, {
                 id: `conversion-${err.bookID}-${err.format}`,
                 duration: 4000,
             });
@@ -44,7 +49,7 @@ function ConversionBackdrop() {
                 payload: { bookID: err.bookID, format: err.format },
             });
         });
-    }, [state.conversionErrors, dispatch]);
+    }, [state.conversionErrors, dispatch, t]);
 
     const converting = state.convertingBooks.length > 0;
 

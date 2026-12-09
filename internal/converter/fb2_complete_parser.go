@@ -12,42 +12,39 @@ import (
 	"gopds-api/internal/parser"
 )
 
-// ParseFB2Complete performs a single-pass parsing of FB2 content, extracting both
-// metadata (BookFile) and body structure (FB2Document) in one XML traversal.
+// ParseFB2CompleteLimited performs a single-pass parsing of FB2 content,
+// extracting both metadata (BookFile) and body structure (FB2Document) in one
+// XML traversal.
 //
 // This function is optimized to avoid the performance cost of parsing the same
 // FB2 file twice. It applies sanitization once and uses a single XML decoder
 // to collect both metadata and body content simultaneously.
 //
-// This is the unlimited entry: it parses without a work budget, exactly as it
-// always did, because the EPUB download path must not change behavior. The
-// preview pipeline calls ParseFB2CompleteLimited instead.
+// It is the package's one complete-parse entry, for the preview pipeline, the
+// site's EPUB and MOBI conversions and the EPUB-to-FB2 converter alike, and
+// the token loop runs under a work budget: the first element that exceeds a
+// limit stops the parse with a typed refusal (ErrFB2NodeLimit /
+// ErrFB2BinaryLimit) — the rest of the document is never tokenized, which is
+// the whole point: the limits protect the resources the parse itself spends.
+// A zero limit is no limit: a caller that deliberately wants the whole
+// document walked, the tests of the parser among them, passes FB2ParseLimits{}.
 //
 // Parameters:
 //   - ctx: observed every ctxCheckInterval tokens; a canceled ctx stops the
 //     parse the same way ParseFB2Body does
 //   - xmlContent: Raw FB2 XML content as bytes
 //   - readCover: Whether to extract and decode cover image from binary elements
+//   - limits: the work budget of the parse; a zero field leaves it unbounded
 //
 // Returns:
 //   - *FB2Document: Parsed body structure with sections, paragraphs, and formatting
 //   - *parser.BookFile: Parsed metadata including title, authors, language, cover, etc.
+//   - FB2ParseStats: how much work the parse did, so callers and tests can
+//     tell "stopped early" from "walked everything"
 //   - error: Any error encountered during parsing
 //
 // Performance: This function is approximately 30-40% faster than calling
 // parser.Parse() and ParseFB2Body() separately.
-func ParseFB2Complete(ctx context.Context, xmlContent []byte, readCover bool) (*FB2Document, *parser.BookFile, error) {
-	doc, bookFile, _, err := parseFB2CompleteCore(ctx, xmlContent, readCover, FB2ParseLimits{})
-	return doc, bookFile, err
-}
-
-// ParseFB2CompleteLimited is the preview pipeline's entry: the same single-pass
-// parse as ParseFB2Complete, but the token loop runs under a work budget. The
-// first element that exceeds a budget stops the parse with a typed refusal
-// (ErrFB2NodeLimit / ErrFB2BinaryLimit) — the rest of the document is never
-// tokenized, which is the whole point: the gates protect the resources the
-// parse itself spends. The returned stats report how much work was done, so
-// callers and tests can tell "stopped early" from "walked everything".
 func ParseFB2CompleteLimited(
 	ctx context.Context, xmlContent []byte, readCover bool, limits FB2ParseLimits,
 ) (*FB2Document, *parser.BookFile, FB2ParseStats, error) {

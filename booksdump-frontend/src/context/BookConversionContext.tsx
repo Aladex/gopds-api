@@ -7,13 +7,18 @@ interface BookConversion {
 
 interface State {
     convertingBooks: BookConversion[];
-    conversionErrors: { bookID: number; format: string; message: string }[];
+    // code is the server's own word for a failure it named; `busy` for a
+    // conversion it did not admit.
+    conversionErrors: { bookID: number; format: string; message: string; code?: string }[];
 }
 
 type Action =
     | { type: 'ADD_CONVERTING_BOOK'; payload: BookConversion }
     | { type: 'REMOVE_CONVERTING_BOOK'; payload: BookConversion }
-    | { type: 'ADD_CONVERSION_ERROR'; payload: { bookID: number; format: string; message: string } }
+    | {
+          type: 'ADD_CONVERSION_ERROR';
+          payload: { bookID: number; format: string; message: string; code?: string };
+      }
     | { type: 'REMOVE_CONVERSION_ERROR'; payload: { bookID: number; format: string } };
 
 const initialState: State = {

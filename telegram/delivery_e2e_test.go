@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"gopds-api/models"
 	"gopds-api/telegram/delivery"
 	"gopds-api/telegram/tgtest"
+	"gopds-api/utils"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -382,4 +384,45 @@ func TestABlockedBotFailsTheJob(t *testing.T) {
 	assert.Equal(t, models.OutcomeBotBlocked, *job.Outcome)
 	assert.Equal(t, 1, d.count(`SELECT count(*) FROM telegram_binding WHERE status = 'active' AND blocked_at IS NOT NULL`))
 	d.settle(ownerTG, d.base)
+}
+
+// (i) The site's conversions are all spoken for while the file is prepared.
+// That is not the book's fault and not final: the job goes back and is
+// prepared again, and the file is sent once. Nothing tells the chat it
+// failed in between.
+func TestAFullConversionGatePutsTheJobBack(t *testing.T) {
+	s := newStack(t)
+	var attempts atomic.Int32
+	s.deliveryCfg.Prepare = func(ctx context.Context, b *models.Book, f string, limit int64) (delivery.File, error) {
+		if attempts.Add(1) == 1 {
+			return delivery.File{}, fmt.Errorf("failed to generate EPUB: %w", utils.ErrConversionBusy)
+		}
+		return delivery.File{Name: "book.epub", Data: []byte("PK small")}, nil
+	}
+	d := openCard(t, s)
+	d.tapEPUB(t)
+
+	d.fake.WaitAnswered(t, "sendDocument", 1, 15*time.Second)
+	job := d.waitJob(t, models.DeliverySent)
+	assert.Equal(t, int16(2), job.Attempt, "prepared again by the attempt after the refusal")
+	assert.Equal(t, int32(2), attempts.Load())
+	assert.Len(t, d.fake.Calls("sendDocument"), 1)
+}
+
+// (j) A gate that stays full: the job is tried as many times as any other
+// job the library could not serve, then closed as the library failing —
+// «try later», not «this book is broken» — and nothing is sent.
+func TestAGateThatStaysFullEndsAsTheLibraryFailing(t *testing.T) {
+	s := newStack(t)
+	s.deliveryCfg.Prepare = func(ctx context.Context, b *models.Book, f string, limit int64) (delivery.File, error) {
+		return delivery.File{}, utils.ErrConversionBusy
+	}
+	d := openCard(t, s)
+	d.tapEPUB(t)
+
+	job := d.waitJob(t, models.DeliveryFailed)
+	assert.Equal(t, models.OutcomeLibraryFailed, *job.Outcome)
+	assert.Equal(t, int16(3), job.Attempt, "MaxAttempts attempts")
+	assert.Empty(t, d.fake.Calls("sendDocument"))
+	assert.Contains(t, d.told().Params["text"], "Библиотека сейчас не отвечает")
 }

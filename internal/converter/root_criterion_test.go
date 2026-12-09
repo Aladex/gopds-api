@@ -79,7 +79,7 @@ func rcRunAllPaths(t *testing.T, prolog, tail string) map[string]rcVerdicts {
 	out := make(map[string]rcVerdicts, 4)
 	for path, doc := range rcBuildFourPaths(t, prolog, tail) {
 		_, metaErr := parser.NewFB2Parser(false).Parse(bytes.NewReader(doc))
-		_, _, completeErr := ParseFB2Complete(context.Background(), doc, false)
+		_, _, _, completeErr := ParseFB2CompleteLimited(context.Background(), doc, false, FB2ParseLimits{})
 		_, bodyErr := ParseFB2Body(context.Background(), doc)
 		out[path] = rcVerdicts{metaErr, completeErr, bodyErr}
 	}
@@ -88,8 +88,8 @@ func rcRunAllPaths(t *testing.T, prolog, tail string) map[string]rcVerdicts {
 
 // TestRootCriterion_MetadataAndConverterAgree is the thirteenth-iteration
 // contract: every input below gets the same verdict from the metadata
-// scanner (FB2Parser.Parse) and from the download path (ParseFB2Complete,
-// ParseFB2Body), on every charset path. Real books pass everywhere; input
+// scanner (FB2Parser.Parse) and from the site's conversions
+// (ParseFB2CompleteLimited, ParseFB2Body), on every charset path. Real books pass everywhere; input
 // whose root is unreachable or foreign is refused everywhere — a converter
 // refusal is always the typed ErrNotFictionBook.
 func TestRootCriterion_MetadataAndConverterAgree(t *testing.T) {
@@ -129,7 +129,7 @@ func TestRootCriterion_MetadataAndConverterAgree(t *testing.T) {
 					t.Errorf("%s: metadata accept=%v, want %v (err=%v)", path, got, tc.accept, v.meta)
 				}
 				if got := v.complete == nil; got != tc.accept {
-					t.Errorf("%s: ParseFB2Complete accept=%v, want %v (err=%v)", path, got, tc.accept, v.complete)
+					t.Errorf("%s: ParseFB2CompleteLimited accept=%v, want %v (err=%v)", path, got, tc.accept, v.complete)
 				}
 				if got := v.body == nil; got != tc.accept {
 					t.Errorf("%s: ParseFB2Body accept=%v, want %v (err=%v)", path, got, tc.accept, v.body)
@@ -138,7 +138,7 @@ func TestRootCriterion_MetadataAndConverterAgree(t *testing.T) {
 					continue
 				}
 				if !errors.Is(v.complete, ErrNotFictionBook) {
-					t.Errorf("%s: ParseFB2Complete refusal must be a typed ErrNotFictionBook, got %v", path, v.complete)
+					t.Errorf("%s: ParseFB2CompleteLimited refusal must be a typed ErrNotFictionBook, got %v", path, v.complete)
 				}
 				if !errors.Is(v.body, ErrNotFictionBook) {
 					t.Errorf("%s: ParseFB2Body refusal must be a typed ErrNotFictionBook, got %v", path, v.body)
@@ -167,7 +167,7 @@ func TestRootCriterion_MetadataAndConverterAgree(t *testing.T) {
 
 		for path, doc := range docs {
 			_, metaErr := parser.NewFB2Parser(false).Parse(bytes.NewReader(doc))
-			_, _, completeErr := ParseFB2Complete(context.Background(), doc, false)
+			_, _, _, completeErr := ParseFB2CompleteLimited(context.Background(), doc, false, FB2ParseLimits{})
 			_, bodyErr := ParseFB2Body(context.Background(), doc)
 			if metaErr == nil || completeErr == nil || bodyErr == nil {
 				t.Errorf("%s: an unterminated declaration must refuse everywhere, got meta=%v complete=%v body=%v",
@@ -177,16 +177,16 @@ func TestRootCriterion_MetadataAndConverterAgree(t *testing.T) {
 	})
 }
 
-// TestParseFB2Complete_RescueRequiresVerifiedRoot pins both halves of the
+// TestParseFB2CompleteLimited_RescueRequiresVerifiedRoot pins both halves of the
 // thirteenth-iteration salvage rule: once the decoder has verified the
 // FictionBook root, later damage is salvaged lexically; damage that keeps
 // the decoder from ever reaching the root is a refusal — the same one the
 // metadata scanner gives.
-func TestParseFB2Complete_RescueRequiresVerifiedRoot(t *testing.T) {
+func TestParseFB2CompleteLimited_RescueRequiresVerifiedRoot(t *testing.T) {
 	t.Run("damage after the verified root is salvaged", func(t *testing.T) {
 		in := []byte(`<?xml version="1.0" encoding="utf-8"?>` +
 			`<FictionBook><body><section><p>SALVAGE MARKER</p><![CDATA[never closed`)
-		doc, _, err := ParseFB2Complete(context.Background(), in, false)
+		doc, _, _, err := ParseFB2CompleteLimited(context.Background(), in, false, FB2ParseLimits{})
 		if err != nil {
 			t.Fatalf("a verified book must be salvaged, got %v", err)
 		}
@@ -198,7 +198,7 @@ func TestParseFB2Complete_RescueRequiresVerifiedRoot(t *testing.T) {
 	t.Run("damage before the root is a refusal", func(t *testing.T) {
 		in := []byte(`<?xml version="1.0" encoding="utf-8"?>` +
 			`<!-- fictionbook <p>SALVAGE MARKER</p>`)
-		if _, _, err := ParseFB2Complete(context.Background(), in, false); !errors.Is(err, ErrNotFictionBook) {
+		if _, _, _, err := ParseFB2CompleteLimited(context.Background(), in, false, FB2ParseLimits{}); !errors.Is(err, ErrNotFictionBook) {
 			t.Errorf("expected ErrNotFictionBook when the root is unreachable, got %v", err)
 		}
 		if _, err := ParseFB2Body(context.Background(), in); !errors.Is(err, ErrNotFictionBook) {
@@ -207,7 +207,7 @@ func TestParseFB2Complete_RescueRequiresVerifiedRoot(t *testing.T) {
 	})
 }
 
-// TestParseFB2Complete_DamagedPrologPipelineBudget pins the whole-pipeline
+// TestParseFB2CompleteLimited_DamagedPrologPipelineBudget pins the whole-pipeline
 // cost of a hostile prolog: charset resolution, every sanitizer, the XML
 // decoder and the refusal — not just the charset stage. The input is a
 // 0xFF-terminated run of unterminated comments, so the repair path and every
@@ -220,7 +220,7 @@ func TestParseFB2Complete_RescueRequiresVerifiedRoot(t *testing.T) {
 // time is meaningful: the race detector reprices CPU-bound work by an order
 // of magnitude on this machine (28 ms and 116 ms for the same input), so
 // under -race only the ratio is asserted.
-func TestParseFB2Complete_DamagedPrologPipelineBudget(t *testing.T) {
+func TestParseFB2CompleteLimited_DamagedPrologPipelineBudget(t *testing.T) {
 	build := func(size int) []byte {
 		var b bytes.Buffer
 		b.WriteString(`<?xml version="1.0" encoding="utf-8"?>`)
@@ -234,7 +234,7 @@ func TestParseFB2Complete_DamagedPrologPipelineBudget(t *testing.T) {
 		best := time.Duration(1<<63 - 1)
 		for i := 0; i < 7; i++ {
 			start := time.Now()
-			if _, _, err := ParseFB2Complete(context.Background(), in, false); !errors.Is(err, ErrNotFictionBook) {
+			if _, _, _, err := ParseFB2CompleteLimited(context.Background(), in, false, FB2ParseLimits{}); !errors.Is(err, ErrNotFictionBook) {
 				t.Fatalf("a hostile prolog must be refused, got %v", err)
 			}
 			if d := time.Since(start); d < best {

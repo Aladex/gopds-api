@@ -240,6 +240,10 @@ func BookError(bookID int64, err error) string {
 		return CodeNotFound
 	case errors.Is(err, safeio.ErrTooLarge), errors.Is(err, email.ErrBookTooLarge):
 		return CodeTooLarge
+	case errors.Is(err, utils.ErrConversionBusy):
+		// The site's conversions were all spoken for. Not this book's
+		// failure, and not logged as one.
+		return CodeBusy
 	default:
 		logging.Errorf("Send to Kindle: conversion failed: book_id=%d err=%v", bookID, err)
 		return CodeConversionFailed

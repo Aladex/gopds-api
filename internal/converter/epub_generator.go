@@ -3,6 +3,8 @@ package converter
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+
 	// #nosec G505 -- SHA-1 here builds the "urn:sha1:" identifier the EPUB
 	// format specifies. The algorithm is fixed by the spec and names a
 	// resource rather than protecting one.
@@ -22,6 +24,9 @@ import (
 // EPUBGenerator builds a valid EPUB 3.0 archive with EPUB 2.0 compatibility.
 // It manages image references, section anchors, and note links during generation.
 type EPUBGenerator struct {
+	// ctx is the context of the conversion this generator is part of, when it
+	// was given one (Following); looked at between the stages of GenerateEPUB.
+	ctx            context.Context
 	images         map[string]epubImage       // Images from FB2 binary elements
 	sectionAnchors map[*FB2BodySection]string // Section ID to anchor mapping
 	sectionFiles   map[*FB2BodySection]string // Section to filename mapping
@@ -43,6 +48,35 @@ func NewEPUBGenerator() *EPUBGenerator {
 	return &EPUBGenerator{}
 }
 
+// Following is this generator for one conversion that follows ctx: its
+// GenerateEPUB looks at ctx between its stages, and stops at the first look
+// that finds it ended, with an error naming the stage. The stages are long —
+// the pictures, the chapters' rendering, the compression of everything into
+// the archive — and none can be interrupted from within, so a conversion
+// whose time ran out stops at the next stage's door instead of running every
+// stage out and then reporting success. The archive is the same either way.
+//
+// It returns a generator of its own; the one it is called on is left as it
+// was. A generator with no context does not look.
+func (g *EPUBGenerator) Following(ctx context.Context) *EPUBGenerator {
+	next := *g
+	next.ctx = ctx
+	return &next
+}
+
+// look is a stage's look at the context the generator follows: nil when
+// there is none or it is alive, and the context's error naming the stage
+// when it has ended.
+func (g *EPUBGenerator) look(stage string) error {
+	if g.ctx == nil {
+		return nil
+	}
+	if err := g.ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %s", err, stage)
+	}
+	return nil
+}
+
 // GenerateEPUB creates a complete EPUB 3.0 archive from FB2 document and metadata.
 //
 // The generated EPUB includes:
@@ -59,7 +93,14 @@ func NewEPUBGenerator() *EPUBGenerator {
 //
 // The EPUB structure follows the IDPF EPUB 3.0 specification with backward
 // compatibility for EPUB 2.0 readers.
+//
+// Between its stages the generator looks at the context a conversion gave it
+// (Following): at the door, once the chapters are rendered and before they
+// are compressed, and before the pictures are compressed.
 func (g *EPUBGenerator) GenerateEPUB(doc *FB2Document, bookFile *parser.BookFile) (io.ReadCloser, error) {
+	if err := g.look("before anything was rendered"); err != nil {
+		return nil, err
+	}
 	if doc == nil {
 		return nil, fmt.Errorf("fb2 document is nil")
 	}
@@ -119,6 +160,10 @@ func (g *EPUBGenerator) GenerateEPUB(doc *FB2Document, bookFile *parser.BookFile
 	// main body, because notes link back into it.
 	notesPage := g.buildNotesPage(doc)
 
+	if err := g.look("after the chapters were rendered, before they were compressed"); err != nil {
+		return nil, err
+	}
+
 	for i := range chapters {
 		if chapters[i].Filename == "" {
 			chapters[i].Filename = fmt.Sprintf("index%03d.xhtml", i+1)
@@ -150,6 +195,10 @@ func (g *EPUBGenerator) GenerateEPUB(doc *FB2Document, bookFile *parser.BookFile
 	}
 
 	if err := writeFile(zipWriter, "OEBPS/style.css", buildStyleCSS()); err != nil {
+		return nil, err
+	}
+
+	if err := g.look("before the pictures were compressed"); err != nil {
 		return nil, err
 	}
 

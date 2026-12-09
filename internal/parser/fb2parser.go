@@ -723,22 +723,22 @@ func makeCharsetReader(charsetLabel string, input io.Reader) (io.Reader, error) 
 	return reader, nil
 }
 
-// --- Public methods for combined parsing (used by converter.ParseFB2Complete) ---
+// --- Public methods for combined parsing (used by converter.ParseFB2CompleteLimited) ---
 
 // HandleStartElement processes an XML start element during combined parsing.
-// This method is called by ParseFB2Complete to feed metadata parser events.
+// This method is called by ParseFB2CompleteLimited to feed metadata parser events.
 func (p *FB2Parser) HandleStartElement(elem xml.StartElement) {
 	p.handleStart(elem)
 }
 
 // HandleEndElement processes an XML end element during combined parsing.
-// This method is called by ParseFB2Complete to feed metadata parser events.
+// This method is called by ParseFB2CompleteLimited to feed metadata parser events.
 func (p *FB2Parser) HandleEndElement(elem xml.EndElement) {
 	p.handleEnd(elem)
 }
 
 // HandleCharData processes XML character data during combined parsing.
-// This method is called by ParseFB2Complete to feed metadata parser events.
+// This method is called by ParseFB2CompleteLimited to feed metadata parser events.
 func (p *FB2Parser) HandleCharData(data xml.CharData) {
 	p.handleChar(data)
 }
@@ -749,7 +749,7 @@ func (p *FB2Parser) Reset() {
 }
 
 // BuildBookFile constructs a BookFile from collected metadata after parsing.
-// This method is called by ParseFB2Complete after the XML has been traversed.
+// This method is called by ParseFB2CompleteLimited after the XML has been traversed.
 func (p *FB2Parser) BuildBookFile(originalContent []byte) (*BookFile, error) {
 	book := &BookFile{
 		Title:      p.extractTitle(),

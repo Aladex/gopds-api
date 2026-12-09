@@ -321,7 +321,7 @@ func roundTrip(archive, name string, data []byte) corpusBook {
 	r := corpusBook{Archive: archive, Name: name, Classes: []string{}, Warnings: map[string]int{}, Dropped: map[string]int{}}
 	defer func() { r.Millis = time.Since(start).Milliseconds() }()
 	ctx := context.Background()
-	orig, origMeta, err := converter.ParseFB2Complete(ctx, data, true)
+	orig, origMeta, _, err := converter.ParseFB2CompleteLimited(ctx, data, true, converter.FB2ParseLimits{})
 	if err != nil {
 		r.Stage, r.Error = stageSource, err.Error()
 		return r
@@ -356,7 +356,7 @@ func roundTrip(archive, name string, data []byte) corpusBook {
 	if xerr := xsdCheck(res.FB2); xerr != nil {
 		r.XSD = xerr.Error()
 	}
-	got, gotMeta, err := converter.ParseFB2Complete(ctx, res.FB2, true)
+	got, gotMeta, _, err := converter.ParseFB2CompleteLimited(ctx, res.FB2, true, converter.FB2ParseLimits{})
 	if err != nil {
 		r.Stage, r.Error = stageReparse, err.Error()
 		return r

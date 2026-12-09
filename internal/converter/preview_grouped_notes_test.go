@@ -17,7 +17,7 @@ import (
 func previewPortions(t *testing.T, fb2 string) []string {
 	t.Helper()
 	ctx := context.Background()
-	doc, _, err := ParseFB2Complete(ctx, []byte(fb2), true)
+	doc, _, _, err := ParseFB2CompleteLimited(ctx, []byte(fb2), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -226,7 +226,7 @@ func firstHref(t *testing.T, portions []string) string {
 // The images of a grouped note the body cites are prepared, so the note
 // shows them; those of a grouped note nothing cites are not.
 func TestUsedBinariesGroupedNotes(t *testing.T) {
-	doc, _, err := ParseFB2Complete(context.Background(), []byte(fb2Head+`<body>
+	doc, _, _, err := ParseFB2CompleteLimited(context.Background(), []byte(fb2Head+`<body>
 <section><title><p>Глава</p></title><p>Сноска<a l:href="#n_1" type="note">[1]</a>.</p></section>
 </body>
 <body name="notes">
@@ -237,7 +237,7 @@ func TestUsedBinariesGroupedNotes(t *testing.T) {
 </body>
 <binary id="cited" content-type="image/png">iVBORw0KGgo=</binary>
 <binary id="uncited" content-type="image/png">iVBORw0KGgo=</binary>
-</FictionBook>`), true)
+</FictionBook>`), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func encodedFragmentsFB2(padding int) string {
 // the attribute writes it. Measured here directly: the drafts of every
 // block of one portion, summed, against that portion's final render.
 func TestPreviewDraftBoundsEncodedFragments(t *testing.T) {
-	doc, _, err := ParseFB2Complete(context.Background(), []byte(encodedFragmentsFB2(0)), true)
+	doc, _, _, err := ParseFB2CompleteLimited(context.Background(), []byte(encodedFragmentsFB2(0)), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestPreviewEncodedFragmentsPackAtEveryCeiling(t *testing.T) {
 			t.Fatalf("padding %d at the production ceilings: %v", padding, err)
 		}
 	}
-	doc, _, err := ParseFB2Complete(context.Background(), []byte(encodedFragmentsFB2(0)), true)
+	doc, _, _, err := ParseFB2CompleteLimited(context.Background(), []byte(encodedFragmentsFB2(0)), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestPreviewEncodedFragmentsPackAtEveryCeiling(t *testing.T) {
 func realPathPortions(t *testing.T, fb2 string, policy PreviewPolicy) ([]string, error) {
 	t.Helper()
 	ctx := context.Background()
-	doc, _, err := ParseFB2Complete(ctx, []byte(fb2), true)
+	doc, _, _, err := ParseFB2CompleteLimited(ctx, []byte(fb2), true, FB2ParseLimits{})
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +414,7 @@ func TestPreviewEncodedGroupedNoteImage(t *testing.T) {
 <binary id="other" content-type="image/png">` + uncited + `</binary>
 </FictionBook>`
 	ctx := context.Background()
-	doc, _, err := ParseFB2Complete(ctx, []byte(fb2), true)
+	doc, _, _, err := ParseFB2CompleteLimited(ctx, []byte(fb2), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestPreviewLinkToBlockPullsNoDecodedNote(t *testing.T) {
 	if text := portionsText(portions); strings.Contains(text, "nnnn") {
 		t.Errorf("the note nothing cites is shown")
 	}
-	doc, _, err := ParseFB2Complete(context.Background(), []byte(competingTargetsFB2(t, 10)), true)
+	doc, _, _, err := ParseFB2CompleteLimited(context.Background(), []byte(competingTargetsFB2(t, 10)), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}

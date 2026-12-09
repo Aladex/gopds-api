@@ -897,15 +897,30 @@ export default function BookPreviewDialog({
                                 {firstPhase === 'ready' && (
                                     <>
                                         {/*
-                                         * Phase 2 invariant: every byte of this HTML
-                                         * was built by our FB2 parser from a file a
-                                         * librarian uploaded. No reader input reaches
-                                         * this string — it is not a value the reader
-                                         * can influence — so dangerouslySetInnerHTML
-                                         * is the honest name for what is otherwise an
-                                         * innerHTML assignment. Sanitising it would
-                                         * imply there is something to filter, and
-                                         * there is not.
+                                         * This HTML is built by our own
+                                         * renderer from the book's FB2 and put
+                                         * on the page as it is. No reader input
+                                         * reaches the string directly, but the
+                                         * book is third-party content: catalog
+                                         * files are uploaded by librarians, and
+                                         * reader uploads are to follow. So the
+                                         * bytes are never taken to be harmless,
+                                         * and two barriers stand between them
+                                         * and the reader. First the renderer,
+                                         * which escapes every piece of book text
+                                         * and every attribute it writes. Second
+                                         * the site's Content-Security-Policy,
+                                         * script-src 'self' with no inline
+                                         * script and no event handler: whatever
+                                         * might slip past the first as script is
+                                         * refused by the browser here.
+                                         * dangerouslySetInnerHTML is still the
+                                         * honest name for the assignment — the
+                                         * DOM inside a portion is where the
+                                         * reader's own state lives, and React
+                                         * must not own those nodes — and it is
+                                         * not a licence to stop sanitising at
+                                         * the source.
                                          */}
                                         {orderedPortions.map(([index, html]) => (
                                             <Portion key={index} index={index} html={html} />

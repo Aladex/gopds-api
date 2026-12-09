@@ -266,6 +266,47 @@ it('surfaces a failed conversion without taking the socket down', () => {
     expect(getErrors()).toEqual([{ bookID: 7, format: 'epub', message: 'boom' }]);
 });
 
+// A conversion the server did not admit carries its own word for why: the
+// reader is told the server is busy in their language, not shown the
+// server's English sentence as if the book had failed.
+it('keeps the code of a conversion the server refused', () => {
+    let dispatchRef: ReturnType<typeof useBookConversion>['dispatch'] | null = null;
+    let getErrors: () => unknown[] = () => [];
+    const ConversionProbe = () => {
+        const { state, dispatch } = useBookConversion();
+        useEffect(() => {
+            dispatchRef = dispatch;
+            getErrors = () => state.conversionErrors;
+        });
+        return null;
+    };
+
+    renderSocket(true, <ConversionProbe />);
+    act(() => lastSocket().open());
+    act(() => {
+        dispatchRef?.({ type: 'ADD_CONVERTING_BOOK', payload: { bookID: 7, format: 'epub' } });
+    });
+
+    act(() =>
+        lastSocket().receive({
+            type: 'conversion',
+            bookID: 7,
+            format: 'epub',
+            status: 'error',
+            code: 'busy',
+            error: 'The server is busy, try again in a minute',
+        }),
+    );
+    expect(getErrors()).toEqual([
+        {
+            bookID: 7,
+            format: 'epub',
+            message: 'The server is busy, try again in a minute',
+            code: 'busy',
+        },
+    ]);
+});
+
 // Round 3: one timer, one owner, minimum delays, and no self-declared dead
 // session — the transport's own logout path is the only stop.
 

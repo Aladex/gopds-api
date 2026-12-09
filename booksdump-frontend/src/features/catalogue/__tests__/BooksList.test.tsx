@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 
@@ -708,6 +708,24 @@ describe('BooksList rendering', () => {
                 await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
             }
             await expectRouted();
+        });
+
+        // A 503 is the server saying "not now": every conversion is spoken
+        // for, or storage is down, and Retry-After says when to come back.
+        // That is worth a sentence of its own, not "could not download".
+        it('says the server is busy when a download is answered 503', async () => {
+            renderAt('/books/page/1');
+            await screen.findByText(book.title);
+            const sheet = await openDownloads();
+            await userEvent.click(sheet.getByRole('button', { name: 'FB2' }));
+
+            // The hidden frame probes the file's address first and reports
+            // the status it was answered with.
+            const report = vi.mocked(downloadViaIframe).mock.calls.at(-1)?.[1];
+            act(() => report?.(503));
+
+            expect(await screen.findByText('downloadErrorBusy')).toBeInTheDocument();
+            expect(screen.queryByText('downloadErrorUnknown')).toBeNull();
         });
     });
 

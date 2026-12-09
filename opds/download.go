@@ -62,7 +62,13 @@ func DownloadBook(c *gin.Context) {
 		return
 	}
 
-	bp := utils.NewBookProcessor(book.FileName, zipPath).WithReadContext(readCtx)
+	bp := utils.NewBookProcessor(book.FileName, zipPath).
+		WithReadContext(readCtx).
+		// The wait for a place in the conversion gate follows the request: a
+		// client that went away leaves the queue at once, and costs the site
+		// nothing. The conversion itself does not follow it — see
+		// WithWaitContext: a conversion is atomic.
+		WithWaitContext(c.Request.Context())
 
 	var rc io.ReadCloser
 	contentDisp := "attachment; filename=%s.%s"

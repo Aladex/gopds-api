@@ -118,11 +118,14 @@ const BooksList: React.FC = () => {
     const languageName = languageMapping[user?.books_lang ?? '']?.name ?? '';
 
     const showDownloadError = (status: number, fallbackMessage?: string) => {
+        // 503 is the server protecting itself — every conversion is spoken
+        // for, or storage is down — and it comes with Retry-After.
         const byStatus: Record<number, string> = {
             0: t('downloadErrorNetwork'),
             401: t('downloadErrorUnauthorized'),
             403: t('downloadErrorForbidden'),
             404: t('downloadErrorNotFound'),
+            503: t('downloadErrorBusy'),
         };
         setDownloadError({
             title: t('downloadErrorTitle'),

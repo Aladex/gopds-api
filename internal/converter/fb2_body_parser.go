@@ -27,7 +27,7 @@ const ctxCheckInterval = 1024
 // checkCtx tracks tokens since the last ctx.Err() check and, when the
 // counter reaches ctxCheckInterval, returns ctx.Err() (nil if the ctx is
 // still alive). The two long token loops in this package (ParseFB2Body and
-// ParseFB2Complete) share the helper to keep cyclomatic complexity under
+// ParseFB2CompleteLimited) share the helper to keep cyclomatic complexity under
 // the lint ceiling without duplicating the interval logic.
 func checkCtx(ctx context.Context, counter *int) error {
 	*counter++

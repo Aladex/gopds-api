@@ -319,19 +319,19 @@ func writeLimited(b *Book, maxBytes int64) ([]byte, error) {
 	return w.buf.Bytes(), nil
 }
 
-// selfCheck reads the written FB2 back with the app's download-path
-// parser and its scanner's metadata parser: an error or a reported issue
-// fails the conversion.
+// selfCheck reads the written FB2 back with the site's own complete parse,
+// unlimited, and its scanner's metadata parser: an error or a reported
+// issue fails the conversion.
 func selfCheck(ctx context.Context, fb2 []byte) error {
-	_, meta, err := converter.ParseFB2Complete(ctx, fb2, true)
+	_, meta, _, err := converter.ParseFB2CompleteLimited(ctx, fb2, true, converter.FB2ParseLimits{})
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return fmt.Errorf("epub2fb2: %w", cerr)
 		}
-		return fmt.Errorf("%w: ParseFB2Complete: %w", ErrSelfCheck, err)
+		return fmt.Errorf("%w: ParseFB2CompleteLimited: %w", ErrSelfCheck, err)
 	}
 	if len(meta.Issues) > 0 {
-		return fmt.Errorf("%w: ParseFB2Complete: %s", ErrSelfCheck, strings.Join(meta.Issues, "; "))
+		return fmt.Errorf("%w: ParseFB2CompleteLimited: %s", ErrSelfCheck, strings.Join(meta.Issues, "; "))
 	}
 	scan, err := parser.NewFB2Parser(true).Parse(bytes.NewReader(fb2))
 	if err != nil {

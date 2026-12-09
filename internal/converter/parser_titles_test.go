@@ -9,7 +9,7 @@ import (
 func TestParserTitlesSectionParagraphsPreserved(t *testing.T) {
 	fb2 := fb2Head + `<body><section id="chapter"><title><p>Chapter</p><p>Second line</p><empty-line/><p>Third line</p></title>` +
 		`<p>Body text.</p></section></body></FictionBook>`
-	doc, _, err := ParseFB2Complete(context.Background(), []byte(fb2), false)
+	doc, _, _, err := ParseFB2CompleteLimited(context.Background(), []byte(fb2), false, FB2ParseLimits{})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestParserTitlesSectionParagraphsPreserved(t *testing.T) {
 func TestParserTitlesBodyTitleWithExtraWordRenderedOnce(t *testing.T) {
 	fb2 := fb2Head + `<body><title><p>Книга</p><p>Extra word</p></title><section><title><p>Chapter</p></title>` +
 		`<p>Body text.</p></section></body></FictionBook>`
-	doc, _, err := ParseFB2Complete(context.Background(), []byte(fb2), false)
+	doc, _, _, err := ParseFB2CompleteLimited(context.Background(), []byte(fb2), false, FB2ParseLimits{})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

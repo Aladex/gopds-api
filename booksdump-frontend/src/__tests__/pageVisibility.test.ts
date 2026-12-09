@@ -17,6 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (path: string) => readFileSync(resolve(here, '../..', path), 'utf8');
 
 const indexHtml = read('index.html');
+const bootJs = read('public/boot.js');
 const indexCss = read('src/index.css');
 
 /** Strips comments, so a rule quoted in prose does not read as a live one. */
@@ -38,7 +39,7 @@ describe('page visibility while starting up', () => {
         }
     });
 
-    // The mechanism that is allowed to hide it: a class the inline script adds,
+    // The mechanism that is allowed to hide it: a class the boot script adds,
     // which therefore never appears when scripting is off.
     it('hides the document only while the no-js class is on it', () => {
         const html = withoutComments(indexHtml);
@@ -46,13 +47,17 @@ describe('page visibility while starting up', () => {
         expect(html).toMatch(/html\.loaded\s*\{[^}]*visibility\s*:\s*visible/i);
     });
 
+    // The class is added by the entry document's boot script, which it loads
+    // as a blocking file from the head: the class is set before the first
+    // paint, and never when scripting is off.
     it('adds that class from a script, so it cannot appear without one', () => {
-        expect(indexHtml).toMatch(/documentElement\.className\s*=\s*'no-js'/);
+        expect(indexHtml).toMatch(/<script src="\/boot\.js"><\/script>/);
+        expect(bootJs).toMatch(/documentElement\.className\s*=\s*'no-js'/);
     });
 
     it('removes it on an event that always arrives', () => {
-        expect(indexHtml).toMatch(/DOMContentLoaded/);
-        expect(indexHtml).toMatch(/documentElement\.className\s*=\s*'js loaded'/);
+        expect(bootJs).toMatch(/DOMContentLoaded/);
+        expect(bootJs).toMatch(/documentElement\.className\s*=\s*'js loaded'/);
     });
 
     it('keeps a message for a visitor without JavaScript', () => {

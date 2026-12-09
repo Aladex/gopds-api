@@ -106,7 +106,7 @@ func convertThirdParty(t *testing.T, path, outDir string) thirdPartyBook {
 	if err := xsdCheck(res.FB2); err != nil {
 		b.XSD = err.Error()
 	}
-	if _, _, err := converter.ParseFB2Complete(ctx, res.FB2, true); err != nil {
+	if _, _, _, err := converter.ParseFB2CompleteLimited(ctx, res.FB2, true, converter.FB2ParseLimits{}); err != nil {
 		b.Reparse = err.Error()
 	}
 	base := filepath.Join(outDir, strings.TrimSuffix(b.File, filepath.Ext(b.File)))

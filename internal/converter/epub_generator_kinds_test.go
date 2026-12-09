@@ -20,7 +20,7 @@ import (
 // generated EPUB's files by name.
 func epubFromFB2(t *testing.T, fb2 string) map[string]string {
 	t.Helper()
-	doc, meta, err := ParseFB2Complete(context.Background(), []byte(fb2), true)
+	doc, meta, _, err := ParseFB2CompleteLimited(context.Background(), []byte(fb2), true, FB2ParseLimits{})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

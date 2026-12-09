@@ -187,6 +187,56 @@ func (s *Store) StartRead(ctx context.Context) context.Context {
 	return context.WithValue(ctx, readDeadline{}, s.now().Add(s.readBudget))
 }
 
+// PausedRead is a started read with its clock stopped: what a caller keeps
+// while it waits for something that is not the store, so that the wait is
+// not taken out of the read's budget. The zero value is no read at all:
+// ResumeRead hands its parent back untouched.
+type PausedRead struct {
+	// started is the context the read was started on, followed for its end
+	// alone; nil when there is nothing to resume.
+	started context.Context
+	// left is what the read had of its budget when its clock stopped; a
+	// negative value for a read that has no clock (the disk alone, or a
+	// context that never started a read).
+	left time.Duration
+}
+
+// PauseRead stops the clock on a started read. Every call into the store made
+// with what it returns shares the budget that was left, however long the
+// caller waits before making them. For a caller that has to wait between the
+// check and the book for something that is not the store — a place in a
+// queue — so that the wait does not use up the budget and a book is not
+// refused by a healthy bucket. A context that never started a read has no
+// clock to stop: it pauses as itself, and only its end is carried over.
+func (s *Store) PauseRead(ctx context.Context) PausedRead {
+	deadline, timed := ctx.Value(readDeadline{}).(time.Time)
+	if !timed {
+		return PausedRead{started: ctx, left: -1}
+	}
+	return PausedRead{started: ctx, left: max(deadline.Sub(s.now()), 0)}
+}
+
+// ResumeRead starts the clock of a paused read again, on parent: the read has
+// the budget it had left, from now, and it ends when parent ends or when the
+// context the read was started on ends — whichever comes first. The caller
+// calls the returned function when the read is over. A PausedRead that is no
+// read (the zero value) resumes as parent itself.
+func (s *Store) ResumeRead(paused PausedRead, parent context.Context) (context.Context, context.CancelFunc) {
+	if paused.started == nil {
+		return parent, func() {}
+	}
+	ctx, cancel := context.WithCancel(parent)
+	if err := paused.started.Err(); err != nil {
+		cancel()
+	} else {
+		context.AfterFunc(paused.started, cancel)
+	}
+	if paused.left >= 0 {
+		ctx = context.WithValue(ctx, readDeadline{}, s.now().Add(paused.left))
+	}
+	return ctx, cancel
+}
+
 // bound limits one operation to the budget of the read it belongs to, or to a
 // budget of its own. Only a remote archive can feel it: a file on disk is read
 // without looking at the context, as it always was.
