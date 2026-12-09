@@ -112,6 +112,20 @@ redis:
 #     access_key_id: ""
 #     secret_access_key: ""
 
+# Book requests («Мам, купи»). Off by default: no request route exists and the
+# matcher and the mailer do not start. moderators lets only moderators file
+# and vote; everyone is the launch.
+# requests:
+#   audience: off                    # off | moderators | everyone
+#   open_per_user: 10                # open requests one reader filed
+#   new_per_day: 3                   # new requests one reader files in 24 h
+#   match_poll: 60s
+#   match_give_up: 168h              # a marked book unmatchable this long is retired
+#   match_sweep_every: 6h            # every open request re-checked this often
+#   appeared_window: 720h            # how long «Появились» shows a request
+#   mail_per_user_per_day: 5
+#   title_only_matches: true         # propose by title for a request without author
+
 # Embedded author metadata workers (extraction and local normalization of
 # source author credits). Off by default; every limit has a built-in default
 # and must be positive — zero or negative values are refused at startup.

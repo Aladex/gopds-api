@@ -446,6 +446,10 @@ func DeleteUser(id string) error {
 	if err != nil {
 		return err
 	}
+	err = withdrawDeletedAccountRequests(tx.Context(), tx, userID)
+	if err != nil {
+		return err
+	}
 
 	// The user's own collections, named once and used three times below.
 	ownCollections := tx.Model((*models.BookCollection)(nil)).

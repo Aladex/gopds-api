@@ -44,6 +44,9 @@ type Config struct {
 	// Uploads is the user uploads section; off unless switched on.
 	Uploads UploadsConfig `mapstructure:"uploads" yaml:"uploads"`
 
+	// Requests is the book requests section; off unless switched on.
+	Requests RequestsConfig `mapstructure:"requests" yaml:"requests"`
+
 	// Donate is deliberately a list rather than a fixed set of fields: which
 	// ways of giving are offered is the operator's business, not this
 	// application's. An empty list means the interface offers none, which is
@@ -764,6 +767,7 @@ func setDefaults() {
 
 	setStorageDefaults()
 	setUploadsDefaults()
+	setRequestsDefaults()
 }
 
 // validateConfig validates the loaded configuration
@@ -796,6 +800,9 @@ func validateConfig(cfg *Config) error {
 		return err
 	}
 	if err := cfg.Uploads.validate(false); err != nil {
+		return err
+	}
+	if err := cfg.Requests.validate(); err != nil {
 		return err
 	}
 
