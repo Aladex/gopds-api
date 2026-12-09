@@ -31,18 +31,21 @@ type UserTelegramRequest struct {
 
 // User struct for user table
 type User struct {
-	tableName     struct{}  `pg:"auth_user,discard_unknown_columns" json:"-"`
-	ID            int64     `pg:"id,pk" json:"id"`
-	Login         string    `pg:"username" json:"username"`
-	NewPassword   string    `pg:"-" json:"new_password"`
-	Password      string    `pg:"password" json:"-" form:"password"`
-	LastLogin     time.Time `pg:"last_login" json:"last_login"`
-	IsSuperUser   bool      `pg:"is_superuser,use_zero" json:"is_superuser"`
-	FirstName     string    `pg:"first_name" json:"first_name" form:"first_name"`
-	LastName      string    `pg:"last_name" json:"last_name" form:"last_name"`
-	BooksLang     string    `pg:"books_lang" json:"books_lang" form:"books_lang"`
-	InterfaceLang string    `pg:"interface_lang" json:"interface_lang" form:"interface_lang"`
-	Email         string    `pg:"email" json:"email"`
+	tableName   struct{}  `pg:"auth_user,discard_unknown_columns" json:"-"`
+	ID          int64     `pg:"id,pk" json:"id"`
+	Login       string    `pg:"username" json:"username"`
+	NewPassword string    `pg:"-" json:"new_password"`
+	Password    string    `pg:"password" json:"-" form:"password"`
+	LastLogin   time.Time `pg:"last_login" json:"last_login"`
+	IsSuperUser bool      `pg:"is_superuser,use_zero" json:"is_superuser"`
+	// IsModerator may moderate uploads (migration 88). A superuser may too,
+	// whatever this says: tokens and the profile carry the effective right.
+	IsModerator   bool   `pg:"is_moderator,use_zero" json:"is_moderator"`
+	FirstName     string `pg:"first_name" json:"first_name" form:"first_name"`
+	LastName      string `pg:"last_name" json:"last_name" form:"last_name"`
+	BooksLang     string `pg:"books_lang" json:"books_lang" form:"books_lang"`
+	InterfaceLang string `pg:"interface_lang" json:"interface_lang" form:"interface_lang"`
+	Email         string `pg:"email" json:"email"`
 	// The bot columns of the first Telegram connection. The connection lives
 	// in telegram_bot / telegram_binding now; these are read once, at start,
 	// to adopt old bots, and are never shown: a token is control of the bot.
@@ -88,6 +91,7 @@ type LoggedInUser struct {
 	Token         *string          `json:"token,omitempty"`
 	Collections   []BookCollection `json:"collections"`
 	IsSuperuser   *bool            `json:"is_superuser,omitempty"`
+	IsModerator   *bool            `json:"is_moderator,omitempty"`
 	DateJoined    *time.Time       `json:"date_joined,omitempty"`
 
 	// KindleEmail is the reader's Send-to-Kindle address, "" when unset.

@@ -80,6 +80,38 @@ redis:
 #   directory_cache_mb: 64           # archive directories in memory
 #   temp_budget_gb: 20               # largest archive a worker may copy to scan
 
+# User book uploads. Off by default: no upload or moderation route exists.
+# moderators lets only moderators upload; everyone is the launch. Switched on,
+# uploads need their own storage key, restricted to the prefix below, never
+# the library key. The coordinator (LoadCoordinator) needs only postgres and
+# this section.
+# uploads:
+#   audience: off                    # off | moderators | everyone
+#   max_upload_bytes: 67108864       # 64 MiB per file
+#   daily_per_user: 20
+#   outstanding_per_user: 20         # uploads not yet final
+#   retained_bytes_per_user: 1073741824   # stored bytes of non-approved uploads
+#   global_stored_bytes: 53687091200      # 50 GiB under the prefix closes intake
+#   global_outstanding: 500          # records not final close intake
+#   global_concurrent_intake: 4
+#   intake_dir: /tmp                 # bodies being received
+#   intake_read_timeout: 5m
+#   parser_url: http://upload-parser.booksdump.svc:8090
+#   parser_concurrency: 1
+#   job_deadline: 4m
+#   draft_expiry: 720h               # an untouched draft is withdrawn
+#   approval_poll_interval: 30s
+#   storage:
+#     endpoint: https://s3.eu-central-003.backblazeb2.com
+#     region: eu-central-003
+#     bucket: my-library
+#     path_style: true
+#     prefix: uploads/
+#     # Better through the environment: GOPDS_UPLOADS_STORAGE_ACCESS_KEY_ID and
+#     # GOPDS_UPLOADS_STORAGE_SECRET_ACCESS_KEY.
+#     access_key_id: ""
+#     secret_access_key: ""
+
 # Embedded author metadata workers (extraction and local normalization of
 # source author credits). Off by default; every limit has a built-in default
 # and must be positive — zero or negative values are refused at startup.

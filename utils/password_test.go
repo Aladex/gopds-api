@@ -4,6 +4,10 @@ import (
 	"crypto/sha256"
 	"strings"
 	"testing"
+
+	"gopds-api/models"
+
+	"github.com/spf13/viper"
 )
 
 // GetRandomString had no tests, which is a strange gap for the function that
@@ -168,5 +172,43 @@ func TestCheckPbkdf2AcceptsAHashFromAnotherImplementation(t *testing.T) {
 	}
 	if ok {
 		t.Error("a wrong password matched the fixture")
+	}
+}
+
+// The access token carries the moderator right: a moderator's, and a
+// superuser's, who is a moderator too. A plain reader's does not.
+func TestAccessTokenCarriesTheModeratorRight(t *testing.T) {
+	key, refresh := viper.GetString("sessions.key"), viper.GetString("sessions.refresh")
+	viper.Set("sessions.key", "token-test-access-key")
+	viper.Set("sessions.refresh", "token-test-refresh-key")
+	t.Cleanup(func() { viper.Set("sessions.key", key); viper.Set("sessions.refresh", refresh) })
+
+	for _, tc := range []struct {
+		name string
+		user models.User
+		want bool
+	}{
+		{"moderator", models.User{ID: 1, Login: "mod", IsModerator: true}, true},
+		{"superuser", models.User{ID: 2, Login: "root", IsSuperUser: true}, true},
+		{"reader", models.User{ID: 3, Login: "reader"}, false},
+	} {
+		access, refreshToken, err := CreateTokenPair(tc.user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := AccessClaims(access)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if claims.IsModerator != tc.want || claims.DatabaseID != tc.user.ID || claims.UserID != tc.user.Login ||
+			claims.IsSuperUser != tc.user.IsSuperUser {
+			t.Errorf("%s: claims %+v", tc.name, claims)
+		}
+		if _, err := AccessClaims(refreshToken); err == nil {
+			t.Errorf("%s: a refresh token was taken as an access token", tc.name)
+		}
+	}
+	if _, err := AccessClaims("not a token"); err == nil {
+		t.Error("garbage was taken as an access token")
 	}
 }

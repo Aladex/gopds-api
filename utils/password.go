@@ -30,6 +30,10 @@ type Token struct {
 	UserID      string
 	DatabaseID  int64
 	IsSuperUser bool
+	// IsModerator is the moderator right when the token was issued: the
+	// flag, or a superuser. A revoked flag outlives it by at most one access
+	// token; the original download and the verdict ask the database.
+	IsModerator bool
 	TokenType   string // "access" or "refresh"
 	jwt.RegisteredClaims
 }
@@ -96,6 +100,7 @@ func CreateTokenPair(user models.User) (string, string, error) {
 		UserID:      user.Login,
 		DatabaseID:  user.ID,
 		IsSuperUser: user.IsSuperUser,
+		IsModerator: user.IsModerator || user.IsSuperUser,
 		TokenType:   "access",
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "gopds-api",
@@ -109,6 +114,7 @@ func CreateTokenPair(user models.User) (string, string, error) {
 		UserID:      user.Login,
 		DatabaseID:  user.ID,
 		IsSuperUser: user.IsSuperUser,
+		IsModerator: user.IsModerator || user.IsSuperUser,
 		TokenType:   "refresh",
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    "gopds-api",
@@ -133,24 +139,34 @@ func CreateTokenPair(user models.User) (string, string, error) {
 // CheckAccessToken validates an access token: verifies the signature with
 // sessions.key and rejects tokens that are not of type "access".
 func CheckAccessToken(token string) (string, int64, bool, error) {
+	claims, err := AccessClaims(token)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return claims.UserID, claims.DatabaseID, claims.IsSuperUser, nil
+}
+
+// AccessClaims verifies an access token signed with sessions.key and returns
+// all of its claims.
+func AccessClaims(token string) (*Token, error) {
 	tokenCheck, err := jwt.ParseWithClaims(token, &Token{}, func(token *jwt.Token) (interface{}, error) {
 		return []byte(viper.GetString("sessions.key")), nil
 	})
 
 	if tokenCheck == nil {
-		return "", 0, false, err
+		return nil, err
 	}
 
 	claims, ok := tokenCheck.Claims.(*Token)
 	if !ok || !tokenCheck.Valid {
-		return "", 0, false, errors.New("invalid_token")
+		return nil, errors.New("invalid_token")
 	}
 
 	if claims.TokenType != "access" {
-		return "", 0, false, errors.New("invalid_token_type")
+		return nil, errors.New("invalid_token_type")
 	}
 
-	return claims.UserID, claims.DatabaseID, claims.IsSuperUser, nil
+	return claims, nil
 }
 
 // CheckRefreshToken validates a refresh token: verifies the signature with

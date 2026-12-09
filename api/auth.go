@@ -226,6 +226,7 @@ func LogOut(c *gin.Context) {
 func profileOf(dbUser *models.User, haveFavs bool) models.LoggedInUser {
 	showKindle := dbUser.ShowKindleButton
 	showTelegram := dbUser.ShowTelegramButton
+	moderator := dbUser.IsModerator || dbUser.IsSuperUser
 	return models.LoggedInUser{
 		User:               dbUser.Login,
 		FirstName:          dbUser.FirstName,
@@ -233,6 +234,7 @@ func profileOf(dbUser *models.User, haveFavs bool) models.LoggedInUser {
 		BooksLang:          dbUser.BooksLang,
 		InterfaceLang:      dbUser.InterfaceLang,
 		IsSuperuser:        &dbUser.IsSuperUser,
+		IsModerator:        &moderator,
 		HaveFavs:           &haveFavs,
 		Collections:        dbUser.Collections,
 		DateJoined:         &dbUser.DateJoined,

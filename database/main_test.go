@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 	}
 
 	code := m.Run()
+	dropUploadsTemplate()
 
 	// Closed explicitly rather than deferred: os.Exit does not run defers.
 	if conn != nil {

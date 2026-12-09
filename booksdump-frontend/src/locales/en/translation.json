@@ -203,6 +203,7 @@
   "user": "User",
   "active": "Active",
   "superuser": "Superuser",
+  "moderator": "Moderator",
   "dateJoined": "Date joined",
   "lastLogin": "Last login",
   "inviteId": "Invite ID",

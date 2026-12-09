@@ -51,33 +51,37 @@ func ValidateWSSession(token string) error {
 
 // ValidateTokenPublic is a public wrapper for validateToken for use in WebSocket handlers
 func ValidateTokenPublic(token string) (string, int64, bool, error) {
-	return validateToken(token)
+	claims, err := validateToken(token)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return claims.UserID, claims.DatabaseID, claims.IsSuperUser, nil
 }
 
 // validateToken validates an access token: checks Redis session and verifies
 // the JWT signature with the access token key (sessions.key).
-func validateToken(token string) (string, int64, bool, error) {
+func validateToken(token string) (*utils.Token, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
 	// If token not in Redis, return error
 	_, err := sessions.CheckSessionKeyInRedis(ctx, token)
 	if err != nil {
-		return "", 0, false, errors.New("invalid_session")
+		return nil, errors.New("invalid_session")
 	}
 
-	username, dbID, isSuperUser, err := utils.CheckAccessToken(token)
+	claims, err := utils.AccessClaims(token)
 	if err != nil {
-		return "", 0, false, errors.New("invalid_session")
+		return nil, errors.New("invalid_session")
 	}
 
 	// Update the session timestamp in Redis
-	err = sessions.SetSessionKey(ctx, models.LoggedInUser{User: username, Token: &token})
+	err = sessions.SetSessionKey(ctx, models.LoggedInUser{User: claims.UserID, Token: &token})
 	if err != nil {
-		return "", 0, false, errors.New("session_update_failed")
+		return nil, errors.New("session_update_failed")
 	}
 
-	return username, dbID, isSuperUser, nil
+	return claims, nil
 }
 
 // abortWithStatus simplifies error responses.
@@ -104,16 +108,17 @@ func AuthMiddleware() gin.HandlerFunc {
 		}
 
 		// Validate token
-		username, dbID, isSuperUser, err := validateToken(token)
+		claims, err := validateToken(token)
 		if err != nil {
 			abortWithStatus(c, http.StatusUnauthorized, err.Error())
 			return
 		}
 
 		// Set username and user_id in context
-		c.Set("username", username)
-		c.Set("user_id", dbID)
-		c.Set("is_superuser", isSuperUser)
+		c.Set("username", claims.UserID)
+		c.Set("user_id", claims.DatabaseID)
+		c.Set("is_superuser", claims.IsSuperUser)
+		c.Set("is_moderator", claims.IsModerator)
 		c.Next()
 	}
 }

@@ -41,6 +41,9 @@ type Config struct {
 	AuthorMetadata AuthorMetadataConfig `mapstructure:"author_metadata" yaml:"author_metadata"`
 	Authors        AuthorsConfig        `mapstructure:"authors" yaml:"authors"`
 
+	// Uploads is the user uploads section; off unless switched on.
+	Uploads UploadsConfig `mapstructure:"uploads" yaml:"uploads"`
+
 	// Donate is deliberately a list rather than a fixed set of fields: which
 	// ways of giving are offered is the operator's business, not this
 	// application's. An empty list means the interface offers none, which is
@@ -404,6 +407,27 @@ type EmailTemplate struct {
 
 // Load initializes and loads the configuration
 func Load() (*Config, error) {
+	return load(validateConfig)
+}
+
+// LoadCoordinator loads the configuration of the upload coordinator, which
+// holds only the database and the uploads storage key: it validates postgres
+// and uploads, with storage required, and needs no secret_key, sessions or
+// mail.
+func LoadCoordinator() (*Config, error) {
+	return load(validateCoordinatorConfig)
+}
+
+func validateCoordinatorConfig(cfg *Config) error {
+	if cfg.Postgres.DBUser == "" || cfg.Postgres.DBName == "" {
+		return fmt.Errorf("postgres configuration is incomplete")
+	}
+	return cfg.Uploads.validate(true)
+}
+
+// load reads defaults, environment and the config file, then validates with
+// validate.
+func load(validate func(*Config) error) (*Config, error) {
 	cfg := &Config{}
 
 	// Set default values
@@ -457,7 +481,7 @@ func Load() (*Config, error) {
 	loadedLLM = cfg.LLM
 
 	// Validate configuration
-	if err := validateConfig(cfg); err != nil {
+	if err := validate(cfg); err != nil {
 		return nil, fmt.Errorf("config validation failed: %w", err)
 	}
 
@@ -739,6 +763,7 @@ func setDefaults() {
 	viper.SetDefault("scanning.batch_size", 50)
 
 	setStorageDefaults()
+	setUploadsDefaults()
 }
 
 // validateConfig validates the loaded configuration
@@ -768,6 +793,9 @@ func validateConfig(cfg *Config) error {
 		return err
 	}
 	if err := cfg.Storage.validate(); err != nil {
+		return err
+	}
+	if err := cfg.Uploads.validate(false); err != nil {
 		return err
 	}
 

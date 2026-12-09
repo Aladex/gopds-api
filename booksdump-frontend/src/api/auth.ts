@@ -18,6 +18,8 @@ export interface User {
     first_name: string;
     last_name: string;
     is_superuser: boolean;
+    /** May moderate uploads: the moderator flag, or a superuser. */
+    is_moderator?: boolean;
     books_lang?: string;
     /** The locale the interface speaks; unrelated to which books are shown. */
     interface_lang?: string;

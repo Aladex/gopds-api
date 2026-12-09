@@ -48,6 +48,8 @@ interface User {
     last_name: string;
     active: boolean;
     is_superuser: boolean;
+    /** May moderate user uploads; a superuser may regardless. */
+    is_moderator: boolean;
     date_joined: string;
     last_login: string;
     /** The Telegram connection, read-only here: it is the reader's own. */
@@ -207,6 +209,7 @@ const UsersTable: React.FC = () => {
     const [lastName, setLastName] = useState<string>('');
     const [isActive, setIsActive] = useState<boolean>(false);
     const [isSuperuser, setIsSuperuser] = useState<boolean>(false);
+    const [isModerator, setIsModerator] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
 
     // Below this the nine-column table stops fitting and each user becomes a
@@ -252,6 +255,7 @@ const UsersTable: React.FC = () => {
         setEmail(user.email);
         setIsActive(user.active);
         setIsSuperuser(user.is_superuser);
+        setIsModerator(user.is_moderator);
         // A stale password from a previous edit must not follow the admin onto
         // the next user, where it would silently reset that account.
         setNewPassword('');
@@ -299,6 +303,7 @@ const UsersTable: React.FC = () => {
             email: email,
             active: isActive,
             is_superuser: isSuperuser,
+            is_moderator: isModerator,
         };
         if (newPassword) {
             updatedUser.new_password = newPassword; // Add password only if it is set
@@ -613,6 +618,17 @@ const UsersTable: React.FC = () => {
                                 />
                                 <label htmlFor="edit-user-superuser" className="text-sm">
                                     {t('superuser')}
+                                </label>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <Checkbox
+                                    id="edit-user-moderator"
+                                    checked={isModerator}
+                                    onCheckedChange={(checked) => setIsModerator(checked === true)}
+                                />
+                                <label htmlFor="edit-user-moderator" className="text-sm">
+                                    {t('moderator')}
                                 </label>
                             </div>
                         </div>

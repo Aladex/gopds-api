@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -391,6 +392,7 @@ func updateUserDetails(userToChange, newUserDetails models.User) models.User {
 	userToChange.BooksLang = newUserDetails.BooksLang
 	userToChange.Email = newUserDetails.Email
 	userToChange.IsSuperUser = newUserDetails.IsSuperUser
+	userToChange.IsModerator = newUserDetails.IsModerator
 	userToChange.Active = newUserDetails.Active
 	return userToChange
 }
@@ -410,9 +412,18 @@ func updateUserDetails(userToChange, newUserDetails models.User) models.User {
 // who acted rather than belonging to them, and their foreign keys already set
 // the reference to null.
 //
+// Uploads (migration 88) stay: the open ones are withdrawn first
+// (withdrawDeletedAccount), then the foreign keys null the uploader of every
+// record and the moderator of every verdict, which keeps its signature in
+// decided_by_name. The storage ledger is not touched.
+//
 // All of it in one transaction: a half-deleted user is worse than one that
 // would not delete.
 func DeleteUser(id string) error {
+	userID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return fmt.Errorf("deleting a user: bad id %q: %w", id, err)
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -423,6 +434,18 @@ func DeleteUser(id string) error {
 			_ = tx.Rollback()
 		}
 	}()
+
+	// The account's row first. Creating an upload or recording a verdict for
+	// it holds a key-share lock on this row until it commits: this waits for
+	// those in flight and keeps new ones out, so the withdrawal below sees
+	// every upload the account will ever have.
+	if _, err = tx.Exec(`SELECT 1 FROM auth_user WHERE id = ? FOR UPDATE`, userID); err != nil {
+		return err
+	}
+	err = withdrawDeletedAccount(tx.Context(), tx, userID)
+	if err != nil {
+		return err
+	}
 
 	// The user's own collections, named once and used three times below.
 	ownCollections := tx.Model((*models.BookCollection)(nil)).

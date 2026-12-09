@@ -72,12 +72,18 @@ type Server struct {
 	refuseWrite bool
 	failWrites  bool
 	hangWrites  bool
-	silentError bool
-	stallBodies bool
-	drip        time.Duration
-	delay       time.Duration
-	active      int
-	peak        int
+	// storeThenFail and storeOther make a write ambiguous: stored, yet 500.
+	storeThenFail bool
+	storeOther    bool
+	// corruptWrites stores other bytes and answers 200: a successful PUT
+	// that did not leave what was sent.
+	corruptWrites bool
+	silentError   bool
+	stallBodies   bool
+	drip          time.Duration
+	delay         time.Duration
+	active        int
+	peak          int
 }
 
 // New starts a server, closed with the test.
@@ -215,6 +221,19 @@ func (s *Server) SetRefuseWrites(refuse bool) { s.set(func() { s.refuseWrite = r
 
 // SetFailWrites answers every PUT with a 503, and leaves every other call alone.
 func (s *Server) SetFailWrites(fail bool) { s.set(func() { s.failWrites = fail }) }
+
+// SetStoreThenFail makes a PUT store its body and still answer 500: the
+// outcome a writer cannot tell from a failed write.
+func (s *Server) SetStoreThenFail(on bool) { s.set(func() { s.storeThenFail = on }) }
+
+// SetStoreOtherBytes makes a PUT store other bytes of the same length as its
+// body and answer 500, as a store that lost the write to another writer would
+// look: only the hash tells them apart.
+func (s *Server) SetStoreOtherBytes(on bool) { s.set(func() { s.storeOther = on }) }
+
+// SetCorruptWrites makes a PUT store other bytes of the same length as its
+// body and still answer 200.
+func (s *Server) SetCorruptWrites(on bool) { s.set(func() { s.corruptWrites = on }) }
 
 // SetHangWrites makes every PUT wait for the client to give up.
 func (s *Server) SetHangWrites(hang bool) { s.set(func() { s.hangWrites = hang }) }
@@ -367,8 +386,22 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, key string, paylo
 	s.record(Read{Method: r.Method, Key: key, Bytes: int64(len(payload))})
 	s.mu.Lock()
 	refuse, fail, hang := s.refuseWrite, s.failWrites, s.hangWrites
+	thenFail, other, corrupt := s.storeThenFail, s.storeOther, s.corruptWrites
 	s.mu.Unlock()
 	switch {
+	case other, corrupt:
+		flipped := make([]byte, len(payload))
+		for i, b := range payload {
+			flipped[i] = ^b
+		}
+		s.Put(key, flipped)
+		if other {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	case thenFail:
+		s.Put(key, payload)
+		s.set(func() { s.objects[key].kind = r.Header.Get("Content-Type") })
+		w.WriteHeader(http.StatusInternalServerError)
 	case hang:
 		<-r.Context().Done()
 	case refuse:

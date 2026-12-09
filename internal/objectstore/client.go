@@ -299,20 +299,56 @@ func (c *Client) Put(ctx context.Context, key string, data []byte, contentType s
 	if !c.writable(key) {
 		return fmt.Errorf("%w: %s", ErrWriteRefused, key)
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	sum := sha256.Sum256(data)
+	return c.send(ctx, key, bytes.NewReader(data), int64(len(data)), hex.EncodeToString(sum[:]), contentType)
+}
+
+// PutReader stores size bytes read from body under key, with the same prefix
+// guard as Put, without holding them: the body streams to the socket, and the
+// request is signed with sha256hex, which the store checks against what it
+// received. body is read from its start. One attempt, bounded by ctx; a ctx
+// without a deadline gets the request timeout, which is short for a large
+// body, so callers sending one give their own.
+func (c *Client) PutReader(ctx context.Context, key string, body io.ReadSeeker, size int64, sha256hex, contentType string) error {
+	if !c.writable(key) {
+		return fmt.Errorf("%w: %s", ErrWriteRefused, key)
+	}
+	if size < 0 || !validSHA256Hex(sha256hex) {
+		return fmt.Errorf("objectstore: put %s: a size and a SHA-256 in hex are required", key)
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("objectstore: rewind body: %w", err)
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+	return c.send(ctx, key, body, size, sha256hex, contentType)
+}
+
+// send makes one signed PUT of exactly size bytes from body. The transport
+// refuses a body shorter or longer than size, so a mis-described body never
+// goes out as if it were whole.
+func (c *Client) send(ctx context.Context, key string, body io.Reader, size int64, sha256hex, contentType string) error {
 	release, err := c.acquire(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.objectURL(key, nil), bytes.NewReader(data))
+	var reqBody io.Reader = http.NoBody
+	if size > 0 {
+		reqBody = io.NopCloser(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.objectURL(key, nil), reqBody)
 	if err != nil {
 		return fmt.Errorf("objectstore: build request: %w", err)
 	}
+	req.ContentLength = size
 	req.Header.Set("Content-Type", contentType)
-	sum := sha256.Sum256(data)
-	c.signPayload(req, c.now(), hex.EncodeToString(sum[:]))
+	c.signPayload(req, c.now(), sha256hex)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -322,6 +358,19 @@ func (c *Client) Put(ctx context.Context, key string, data []byte, contentType s
 		return nil
 	}
 	return statusError(key, resp)
+}
+
+// validSHA256Hex reports 64 lowercase hex digits.
+func validSHA256Hex(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // writable reports a key strictly under the write prefix. A dot segment is

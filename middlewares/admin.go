@@ -26,20 +26,20 @@ func AdminMiddleware() gin.HandlerFunc {
 		}
 
 		// Validate token
-		username, dbID, isSuperUser, err := validateToken(token)
+		claims, err := validateToken(token)
 		if err != nil {
 			abortWithStatus(c, http.StatusUnauthorized, err.Error())
 			return
 		}
 		// If user is not an admin, return 404
-		if !isSuperUser {
+		if !claims.IsSuperUser {
 			abortWithStatus(c, http.StatusNotFound, "not_admin")
 			return
 		}
 
 		// Set username and user_id in context
-		c.Set("username", username)
-		c.Set("user_id", dbID)
+		c.Set("username", claims.UserID)
+		c.Set("user_id", claims.DatabaseID)
 		c.Next()
 	}
 }
