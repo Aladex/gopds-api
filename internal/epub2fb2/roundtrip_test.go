@@ -366,6 +366,42 @@ func roundTrip(archive, name string, data []byte) corpusBook {
 	return r
 }
 
+func TestRoundTripSimpleStanzaTitleExact(t *testing.T) {
+	fb2 := `<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><genre>prose</genre><author><first-name>Имя</first-name><last-name>Автор</last-name></author>
+<book-title>Книга</book-title><lang>ru</lang></title-info></description>
+<body><section><title><p>Chapter</p></title>
+<poem><stanza><title><p>Stanza heading</p></title><v>Verse one</v><v>Verse two</v></stanza></poem>
+</section></body></FictionBook>`
+	result := roundTrip("test", "stanza.fb2", []byte(fb2))
+	if result.Stage != "" || len(result.Classes) != 0 || result.XSD != "" || result.Coverage.MissingWords != 0 {
+		t.Fatalf("stanza-title round trip is not exact: %+v", result)
+	}
+}
+
+func TestRoundTripStanzaTitleOnlyFragments(t *testing.T) {
+	cases := []struct{ name, poem string }{
+		{"title-and-empty-verse", `<poem><stanza><title><p>Only heading</p></title><v> </v></stanza></poem>`},
+		{"blank-line-in-stanza-title", `<poem><stanza><title><p>First heading</p><empty-line/><p>Last heading</p></title>` +
+			`<v>Verse one</v></stanza></poem>`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			template := writeBook(t, minimalBook())
+			source := bytes.Replace(template, []byte(`<p>Текст.</p>`), []byte(`<title><p>Chapter</p></title>`+tc.poem), 1)
+			if bytes.Equal(template, source) {
+				t.Fatal("fixture paragraph was not replaced")
+			}
+			validateXSD(t, source)
+			result := roundTrip("test", tc.name+".fb2", source)
+			if result.Stage != "" || len(result.Classes) != 0 || result.XSD != "" || result.Coverage.MissingWords != 0 {
+				t.Errorf("title-only stanza round trip changed: %+v", result)
+			}
+		})
+	}
+}
+
 // TestCorpusRoundTrip runs every FB2 in the zips of EPUB2FB2_CORPUS through
 // the app's EPUB generator and the converter, one book at a time, and
 // writes corpus.json and summary.json to EPUB2FB2_REPORT_DIR. It runs only

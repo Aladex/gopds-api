@@ -304,8 +304,8 @@ func anchorForBlock(rawID string, used, taken map[string]bool, seq *int) (string
 }
 
 // flattenPreviewBlocks walks the document into an ordered stream of
-// indivisible block units: a section header block for every section, then its
-// content. The root container contributes no header of its own.
+// indivisible block units: the main body's own title when present, then a
+// section header block for every section and its content.
 func flattenPreviewBlocks(doc *FB2Document) []chunkBlock {
 	var blocks []chunkBlock
 	syntheticSeq := 0
@@ -371,6 +371,14 @@ func flattenPreviewBlocks(doc *FB2Document) []chunkBlock {
 		}
 	}
 	if doc != nil && doc.Body != nil {
+		if len(doc.Body.TitleLines()) > 0 {
+			blk := chunkBlock{header: doc.Body, depth: 1}
+			blk.anchor, blk.ownsID = anchorForBlock(doc.Body.ID, used, taken, &syntheticSeq)
+			if blk.anchor == "" {
+				blk.anchor = nextSyntheticAnchor(taken, &syntheticSeq)
+			}
+			blocks = append(blocks, blk)
+		}
 		walk(doc.Body.Content, 1)
 	}
 	return blocks

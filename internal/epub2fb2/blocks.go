@@ -31,12 +31,13 @@ var htmlBlockTags = map[string]bool{
 //
 //nolint:goconst // data tables of class names; some coincide with tag names and genre words elsewhere
 var (
-	epigraphClasses   = map[string]bool{"epigraph": true, "epigraf": true, "эпиграф": true}
-	citeClasses       = map[string]bool{"cite": true, "citation": true}
-	textAuthorClasses = map[string]bool{"text-author": true, "textauthor": true, "text_author": true, "epigraph-author": true}
-	subtitleClasses   = map[string]bool{"subtitle": true}
-	emptyLineClasses  = map[string]bool{"emptyline": true, "empty-line": true}
-	stanzaClasses     = map[string]bool{"stanza": true, "strofa": true, "строфа": true}
+	epigraphClasses    = map[string]bool{"epigraph": true, "epigraf": true, "эпиграф": true}
+	citeClasses        = map[string]bool{"cite": true, "citation": true}
+	textAuthorClasses  = map[string]bool{"text-author": true, "textauthor": true, "text_author": true, "epigraph-author": true}
+	subtitleClasses    = map[string]bool{"subtitle": true}
+	emptyLineClasses   = map[string]bool{"emptyline": true, "empty-line": true}
+	stanzaClasses      = map[string]bool{"stanza": true, "strofa": true, "строфа": true}
+	stanzaTitleClasses = map[string]bool{"poem-title": true}
 	// poemClasses mark a poem container, or verse lines when they sit on
 	// paragraphs.
 	poemClasses = map[string]bool{
@@ -168,7 +169,11 @@ type listSink struct {
 }
 
 func (l *listSink) heading(h *heading) {
-	l.node(&Subtitle{Inline: h.Title.Paragraphs[0].Inline})
+	for _, p := range h.Title.Paragraphs {
+		if !isBlank(p.Inline) {
+			l.node(&Subtitle{Inline: p.Inline})
+		}
+	}
 }
 
 func (l *listSink) node(n Node) {
@@ -513,17 +518,23 @@ func isDinkus(l []Inline) bool {
 	return true
 }
 
-// heading emits a section heading. Its lines are joined into one: the
-// site's contents list reads only the first paragraph of a title.
+// heading emits a section heading. Each source line becomes one FB2 title
+// paragraph, including an explicit blank line between two breaks.
 func (rd *reader) heading(n *html.Node, level int, s sink) {
 	words, linkWords := rd.words, rd.linkWords
-	line := joinLines(rd.childLines(n))
-	if isBlank(line) {
+	lines := rd.childLines(n)
+	paragraphs := make([]*Paragraph, 0, len(lines))
+	nonBlank := false
+	for _, line := range lines {
+		nonBlank = nonBlank || !isBlank(line)
+		paragraphs = append(paragraphs, &Paragraph{Inline: line})
+	}
+	if !nonBlank {
 		return
 	}
 	part := rd.partPending || hasType(n, "part")
 	rd.partPending = false
-	s.heading(&heading{Level: level, Title: &Title{Paragraphs: []*Paragraph{{Inline: line}}}, Part: part,
+	s.heading(&heading{Level: level, Title: &Title{Paragraphs: paragraphs}, Part: part,
 		Words: rd.words - words, LinkWords: rd.linkWords - linkWords})
 }
 
@@ -607,6 +618,14 @@ type poemBuilder struct {
 
 func (pb *poemBuilder) started() bool { return len(pb.poem.Stanzas) > 0 }
 
+func (pb *poemBuilder) ensureStanza() *Stanza {
+	if pb.cur == nil {
+		pb.cur = &Stanza{}
+		pb.poem.Stanzas = append(pb.poem.Stanzas, pb.cur)
+	}
+	return pb.cur
+}
+
 // lines adds verse lines; a blank line ends the stanza.
 func (pb *poemBuilder) lines(lines [][]Inline) {
 	for _, l := range lines {
@@ -614,12 +633,20 @@ func (pb *poemBuilder) lines(lines [][]Inline) {
 			pb.cur = nil
 			continue
 		}
-		if pb.cur == nil {
-			pb.cur = &Stanza{}
-			pb.poem.Stanzas = append(pb.poem.Stanzas, pb.cur)
-		}
-		pb.cur.Lines = append(pb.cur.Lines, l)
+		st := pb.ensureStanza()
+		st.Lines = append(st.Lines, l)
 	}
+}
+
+func (pb *poemBuilder) stanzaTitle(paragraphs []*Paragraph) {
+	if len(paragraphs) == 0 {
+		return
+	}
+	st := pb.ensureStanza()
+	if st.Title == nil {
+		st.Title = &Title{}
+	}
+	st.Title.Paragraphs = append(st.Title.Paragraphs, paragraphs...)
 }
 
 func (pb *poemBuilder) brk() { pb.cur = nil }
@@ -635,6 +662,7 @@ func (rd *reader) poem(n *html.Node) *Poem {
 // epigraph before the first line, stanza containers, verse paragraphs with
 // their line breaks, author lines and a date.
 func (rd *reader) poemChildren(n *html.Node, pb *poemBuilder) {
+	inStanza := hasClass(n, stanzaClasses)
 	var run []*html.Node
 	flush := func() {
 		if len(run) > 0 {
@@ -650,7 +678,7 @@ func (rd *reader) poemChildren(n *html.Node, pb *poemBuilder) {
 		default:
 			flush()
 			rd.pushID(c)
-			c = rd.poemBlock(c, pb)
+			c = rd.poemBlock(c, pb, inStanza)
 		}
 	}
 	flush()
@@ -658,8 +686,10 @@ func (rd *reader) poemChildren(n *html.Node, pb *poemBuilder) {
 
 // poemBlock maps one block of a poem and returns the last sibling it
 // consumed: an epigraph takes the author lines right after it.
-func (rd *reader) poemBlock(c *html.Node, pb *poemBuilder) *html.Node {
+func (rd *reader) poemBlock(c *html.Node, pb *poemBuilder, inStanza bool) *html.Node {
 	switch {
+	case inStanza && hasClass(c, stanzaTitleClasses):
+		pb.stanzaTitle(rd.lineParagraphs(c))
 	case headingLevel(c) > 0 && !pb.started() && pb.poem.Title == nil:
 		if ps := rd.lineParagraphs(c); len(ps) > 0 {
 			pb.poem.Title = &Title{Paragraphs: ps}

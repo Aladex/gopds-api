@@ -317,6 +317,7 @@ func writePoem(b *strings.Builder, p *Poem) {
 	writeText(b, p.Title)
 	writeEpigraphs(b, p.Epigraphs)
 	for _, s := range p.Stanzas {
+		writeText(b, s.Title)
 		for _, l := range s.Lines {
 			b.WriteString(plainText(l) + " ")
 		}

@@ -109,8 +109,9 @@ type Poem struct {
 	Date        string
 }
 
-// Stanza is a group of verse lines.
+// Stanza is a group of verse lines with an optional title.
 type Stanza struct {
+	Title *Title
 	Lines [][]Inline
 }
 

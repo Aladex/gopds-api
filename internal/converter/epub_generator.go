@@ -26,6 +26,7 @@ type EPUBGenerator struct {
 	sectionAnchors map[*FB2BodySection]string // Section ID to anchor mapping
 	sectionFiles   map[*FB2BodySection]string // Section to filename mapping
 	idIndex        map[string]string          // FB2 section/paragraph id to chapter filename, for internal links
+	sourceIDs      map[string]bool            // Every source id, never reused as a synthetic anchor
 	anchorSeq      int                        // Sequential anchor counter
 	notesAnchors   map[string]string          // Note ID to anchor mapping
 	notesFile      string                     // Filename for notes page
@@ -77,6 +78,10 @@ func (g *EPUBGenerator) GenerateEPUB(doc *FB2Document, bookFile *parser.BookFile
 	g.sectionAnchors = make(map[*FB2BodySection]string)
 	g.sectionFiles = make(map[*FB2BodySection]string)
 	g.idIndex = make(map[string]string)
+	g.sourceIDs = make(map[string]bool, len(doc.SourceIDs))
+	for id := range doc.SourceIDs {
+		g.sourceIDs[id] = true
+	}
 	g.anchorSeq = 0
 	// Notes state must not survive into the next document either: planNotes
 	// returns early for a noteless book, so without this reset a reused
@@ -105,7 +110,7 @@ func (g *EPUBGenerator) GenerateEPUB(doc *FB2Document, bookFile *parser.BookFile
 		return nil, err
 	}
 
-	chapters := g.buildSectionFiles(doc)
+	chapters := g.buildSectionFiles(doc, bodyTitleChapterNeeded(doc.Body, titlePage))
 	if len(chapters) == 0 {
 		chapters = append(chapters, &epubChapter{Title: safeTitle(bookFile), Filename: "index001.xhtml", Body: ""})
 	}
@@ -196,12 +201,13 @@ type epubChapter struct {
 	Section    *FB2BodySection
 	Paragraphs []*FB2Paragraph
 	Depth      int
+	BodyTitle  bool
 }
 
-func (g *EPUBGenerator) buildSectionFiles(doc *FB2Document) []*epubChapter {
+func (g *EPUBGenerator) buildSectionFiles(doc *FB2Document, includeBodyTitle bool) []*epubChapter {
 	var chapters []*epubChapter
 	if doc.Body != nil {
-		chapters = g.flattenBody(doc.Body, chapters)
+		chapters = g.flattenBody(doc.Body, chapters, includeBodyTitle)
 	}
 
 	// Filenames and the id index are assigned for the whole document before
@@ -212,6 +218,7 @@ func (g *EPUBGenerator) buildSectionFiles(doc *FB2Document) []*epubChapter {
 		if chapter.Section != nil {
 			g.sectionFiles[chapter.Section] = filename
 			if id := strings.TrimSpace(chapter.Section.ID); id != "" {
+				g.sourceIDs[id] = true
 				if _, taken := g.idIndex[id]; !taken {
 					g.idIndex[id] = filename
 				}
@@ -222,6 +229,7 @@ func (g *EPUBGenerator) buildSectionFiles(doc *FB2Document) []*epubChapter {
 				continue
 			}
 			if id := strings.TrimSpace(p.ID); id != "" {
+				g.sourceIDs[id] = true
 				if _, taken := g.idIndex[id]; !taken {
 					g.idIndex[id] = filename
 				}
@@ -232,7 +240,7 @@ func (g *EPUBGenerator) buildSectionFiles(doc *FB2Document) []*epubChapter {
 		var body strings.Builder
 		if chapter.Section != nil {
 			g.renderSectionHeader(&body, chapter.Section, chapter.Depth)
-			chapter.Title = chapter.Section.Title
+			chapter.Title = chapter.Section.TitleText()
 		}
 		g.renderParagraphs(&body, chapter.Paragraphs)
 		chapter.Body = body.String()
@@ -240,10 +248,33 @@ func (g *EPUBGenerator) buildSectionFiles(doc *FB2Document) []*epubChapter {
 	return chapters
 }
 
-// flattenBody turns the root container into chapters. The root is never a
-// chapter itself: its paragraphs become anonymous chapters, its sections
-// become real ones.
-func (g *EPUBGenerator) flattenBody(root *FB2BodySection, chapters []*epubChapter) []*epubChapter {
+func bodyTitleChapterNeeded(body *FB2BodySection, titlePage *epubTitlePage) bool {
+	if body == nil || len(body.TitleLines()) == 0 {
+		return false
+	}
+	if titlePage == nil {
+		return true
+	}
+	available := map[string]int{}
+	for _, word := range canonicalTitleWords(titlePage.Title) {
+		available[word]++
+	}
+	for _, word := range canonicalTitleWords(body.TitleText()) {
+		if available[word] == 0 {
+			return true
+		}
+		available[word]--
+	}
+	return false
+}
+
+// flattenBody turns the root container into chapters. A body title not covered
+// by the description title page becomes an initial chapter; top-level sections
+// become real chapters and root paragraphs between them become anonymous ones.
+func (g *EPUBGenerator) flattenBody(root *FB2BodySection, chapters []*epubChapter, includeBodyTitle bool) []*epubChapter {
+	if includeBodyTitle && len(root.TitleLines()) > 0 {
+		chapters = append(chapters, &epubChapter{Section: root, Depth: 1, BodyTitle: true})
+	}
 	var run []*FB2Paragraph
 	flushRun := func() {
 		if len(run) == 0 {
@@ -329,17 +360,28 @@ func (g *EPUBGenerator) renderSectionHeader(builder *strings.Builder, section *F
 		builder.WriteString(escapeAttr(id))
 		builder.WriteString("\"></a>\n")
 	}
-	if section.Title == "" {
+	if len(section.TitleLines()) == 0 {
 		return
 	}
 	heading := fmt.Sprintf("h%d", clampHeading(level))
 	builder.WriteString("<")
 	builder.WriteString(heading)
 	builder.WriteString(">")
-	builder.WriteString(escapeText(section.Title))
+	builder.WriteString(sectionTitleHTML(section))
 	builder.WriteString("</")
 	builder.WriteString(heading)
 	builder.WriteString(">\n")
+}
+
+func sectionTitleHTML(section *FB2BodySection) string {
+	var out strings.Builder
+	for i, line := range section.TitleLines() {
+		if i > 0 {
+			out.WriteString("<br/>")
+		}
+		out.WriteString(escapeText(line))
+	}
+	return out.String()
 }
 
 func (g *EPUBGenerator) renderParagraphs(builder *strings.Builder, paragraphs []*FB2Paragraph) {
@@ -348,7 +390,7 @@ func (g *EPUBGenerator) renderParagraphs(builder *strings.Builder, paragraphs []
 	}
 	for i := 0; i < len(paragraphs); {
 		p := paragraphs[i]
-		if p != nil && (p.Kind == "poem-line" || p.Kind == "poem-break") {
+		if p != nil && (p.Kind == ParagraphKindPoemTitle || p.Kind == ParagraphKindPoemLine || p.Kind == ParagraphKindPoemBreak) {
 			i = g.renderPoemBlock(builder, paragraphs, i)
 			continue
 		}
@@ -421,6 +463,8 @@ func (g *EPUBGenerator) renderParagraph(p *FB2Paragraph) string {
 		return "<p class=\"subtitle\">" + content.String() + "</p>\n"
 	case "poem":
 		return "<p class=\"poem-line\">" + content.String() + "</p>\n"
+	case ParagraphKindPoemTitle:
+		return "<p class=\"poem-title\">" + content.String() + "</p>\n"
 	case "poem-line":
 		return "<p class=\"poem-line\">" + content.String() + "</p>\n"
 	case "image":
@@ -441,7 +485,7 @@ func (g *EPUBGenerator) renderPoemBlock(builder *strings.Builder, paragraphs []*
 		if p == nil {
 			continue
 		}
-		if p.Kind != "poem-line" && p.Kind != "poem-break" {
+		if p.Kind != ParagraphKindPoemTitle && p.Kind != ParagraphKindPoemLine && p.Kind != ParagraphKindPoemBreak {
 			builder.WriteString("  </div>\n</div>\n")
 			return i
 		}
@@ -454,7 +498,11 @@ func (g *EPUBGenerator) renderPoemBlock(builder *strings.Builder, paragraphs []*
 			continue
 		}
 		g.renderParagraphAnchor(builder, p)
-		builder.WriteString("    <p>")
+		if p.Kind == ParagraphKindPoemTitle {
+			builder.WriteString("    <p class=\"poem-title\">")
+		} else {
+			builder.WriteString("    <p>")
+		}
 		builder.WriteString(line)
 		builder.WriteString("</p>\n")
 	}
@@ -712,7 +760,7 @@ func (g *EPUBGenerator) buildTOC(doc *FB2Document, chapters []*epubChapter, titl
 	}
 	if g.notesFile != "" {
 		nodes = append(nodes, &tocNode{
-			Title:  "Примечания",
+			Title:  notesBodyTitleText(doc),
 			File:   g.notesFile,
 			Anchor: "",
 		})
@@ -724,7 +772,7 @@ func (g *EPUBGenerator) buildTOCSection(section *FB2BodySection) *tocNode {
 	if section == nil {
 		return nil
 	}
-	title := strings.TrimSpace(section.Title)
+	title := strings.TrimSpace(section.TitleText())
 	if title == "" {
 		title = "Section"
 	}
@@ -753,8 +801,14 @@ func (g *EPUBGenerator) sectionAnchor(section *FB2BodySection) string {
 	if anchor, ok := g.sectionAnchors[section]; ok {
 		return anchor
 	}
-	g.anchorSeq++
-	anchor := fmt.Sprintf("tocref%d", g.anchorSeq)
+	var anchor string
+	for {
+		g.anchorSeq++
+		anchor = fmt.Sprintf("tocref%d", g.anchorSeq)
+		if !g.sourceIDs[anchor] {
+			break
+		}
+	}
 	g.sectionAnchors[section] = anchor
 	return anchor
 }
@@ -961,6 +1015,8 @@ func buildContentOPF(bookFile *parser.BookFile, chapters []*epubChapter, images 
 		spine.WriteString("\n")
 	}
 
+	guide := buildBodyTitleGuide(chapters)
+
 	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="3.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <metadata>
@@ -973,8 +1029,15 @@ func buildContentOPF(bookFile *parser.BookFile, chapters []*epubChapter, images 
 %s  </manifest>
   <spine toc="ncx">
 %s  </spine>
-</package>`, escapeText(identifier), escapeText(title), creators, escapeText(language), coverMeta,
-		indentLines(manifest.String(), "    "), indentLines(spine.String(), "    "))
+%s</package>`, escapeText(identifier), escapeText(title), creators, escapeText(language), coverMeta,
+		indentLines(manifest.String(), "    "), indentLines(spine.String(), "    "), guide)
+}
+
+func buildBodyTitleGuide(chapters []*epubChapter) string {
+	if len(chapters) == 0 || !chapters[0].BodyTitle {
+		return ""
+	}
+	return fmt.Sprintf("  <guide><reference type=\"title-page\" href=%q/></guide>\n", chapters[0].Filename)
 }
 
 func buildContainerXML() string {
@@ -1354,7 +1417,15 @@ func (g *EPUBGenerator) buildNotesPage(doc *FB2Document) *epubNotesPage {
 		return nil
 	}
 	var body strings.Builder
-	body.WriteString("<div class=\"titleblock_nobreak\"><p class=\"title\">Примечания</p></div>\n")
+	if len(doc.NotesBodyTitles) == 0 {
+		body.WriteString("<div class=\"titleblock_nobreak\"><p class=\"title\">Примечания</p></div>\n")
+	} else {
+		for _, title := range doc.NotesBodyTitles {
+			body.WriteString("<div class=\"titleblock_nobreak\"><p class=\"title\">")
+			body.WriteString(sectionTitleHTML(title))
+			body.WriteString("</p></div>\n")
+		}
+	}
 	for _, section := range doc.Notes {
 		g.renderNoteSection(&body, section)
 	}
@@ -1374,10 +1445,21 @@ func (g *EPUBGenerator) buildNotesPage(doc *FB2Document) *epubNotesPage {
 	return &epubNotesPage{
 		ItemID:        "notes",
 		XHTMLFilename: g.notesFile,
-		Title:         "Примечания",
+		Title:         notesBodyTitleText(doc),
 		Content:       content,
 		Anchors:       g.notesAnchors,
 	}
+}
+
+func notesBodyTitleText(doc *FB2Document) string {
+	if doc != nil {
+		for _, title := range doc.NotesBodyTitles {
+			if text := title.TitleText(); text != "" {
+				return text
+			}
+		}
+	}
+	return "Примечания"
 }
 
 // renderNoteSection writes a notes section as a block with its anchor: its
@@ -1390,7 +1472,7 @@ func (g *EPUBGenerator) renderNoteSection(body *strings.Builder, section *FB2Bod
 	body.WriteString("<div class=\"note\" id=\"")
 	body.WriteString(escapeAttr(g.noteSections[section]))
 	body.WriteString("\">\n")
-	title := strings.TrimSpace(section.Title)
+	title := strings.TrimSpace(section.TitleText())
 	if title == "" {
 		title = strings.TrimSpace(section.ID)
 	}
@@ -1400,7 +1482,11 @@ func (g *EPUBGenerator) renderNoteSection(body *strings.Builder, section *FB2Bod
 			class = "notegroup"
 		}
 		body.WriteString("<p class=\"" + class + "\">")
-		body.WriteString(escapeText(title))
+		if strings.TrimSpace(section.TitleText()) != "" {
+			body.WriteString(sectionTitleHTML(section))
+		} else {
+			body.WriteString(escapeText(title))
+		}
 		body.WriteString("</p>\n")
 	}
 	var run []*FB2Paragraph

@@ -1,5 +1,56 @@
 package converter
 
+import (
+	"strings"
+	"unicode"
+)
+
+const titleParagraphSeparator = " / "
+
+func canonicalTitleWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// TitleText returns the title in the one-line form used by navigation. Explicit
+// blank lines have no navigation text. Title remains the fallback for documents
+// built by callers rather than the parser.
+func (s *FB2BodySection) TitleText() string {
+	if s == nil {
+		return ""
+	}
+	if s.TitleParagraphs == nil {
+		return s.Title
+	}
+	lines := make([]string, 0, len(s.TitleParagraphs))
+	for _, line := range s.TitleParagraphs {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, titleParagraphSeparator)
+}
+
+// TitleLines returns the ordered paragraphs to draw as a heading.
+func (s *FB2BodySection) TitleLines() []string {
+	if s == nil {
+		return nil
+	}
+	if s.TitleParagraphs != nil {
+		return s.TitleParagraphs
+	}
+	if s.Title == "" {
+		return nil
+	}
+	return []string{s.Title}
+}
+
+func (s *FB2BodySection) appendTitleParagraph(text string) {
+	s.TitleParagraphs = append(s.TitleParagraphs, text)
+	s.Title = s.TitleText()
+}
+
 // document.go holds the shared semantic views and traversal of the parsed
 // FB2 tree. Both the EPUB chapter builder and the preview chunker walk the
 // document through these helpers, so they agree on what "the content" is.

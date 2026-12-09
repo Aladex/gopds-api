@@ -237,14 +237,14 @@ func (r *previewRender) renderAnchor(anchor string) string {
 }
 
 func (r *previewRender) renderSectionHeader(out *strings.Builder, section *FB2BodySection, depth int) {
-	if section.Title == "" {
+	if len(section.TitleLines()) == 0 {
 		return
 	}
 	heading := fmt.Sprintf("h%d", clampHeading(depth))
 	out.WriteString("<")
 	out.WriteString(heading)
 	out.WriteString(">")
-	out.WriteString(escapeText(section.Title))
+	out.WriteString(sectionTitleHTML(section))
 	out.WriteString("</")
 	out.WriteString(heading)
 	out.WriteString(">\n")
@@ -288,6 +288,8 @@ func (r *previewRender) renderParagraph(p *FB2Paragraph) string {
 		return `<p class="subtitle">` + content.String() + "</p>\n"
 	case ParagraphKindPoem, ParagraphKindPoemLine:
 		return `<p class="poem-line">` + content.String() + "</p>\n"
+	case ParagraphKindPoemTitle:
+		return `<p class="poem-title">` + content.String() + "</p>\n"
 	case ParagraphKindImage:
 		return `<div class="image">` + content.String() + "</div>\n"
 	default:
@@ -515,9 +517,9 @@ func (r *previewRender) renderNote(note *FB2BodySection) string {
 	out.WriteString(`<div class="preview-note" id="`)
 	out.WriteString(escapeAttr(r.noteIDs[anchorKey(note.ID)]))
 	out.WriteString(`">` + "\n")
-	if title := strings.TrimSpace(note.Title); title != "" {
+	if title := strings.TrimSpace(note.TitleText()); title != "" {
 		out.WriteString(`<p class="preview-note-title">`)
-		out.WriteString(escapeText(title))
+		out.WriteString(sectionTitleHTML(note))
 		out.WriteString("</p>\n")
 	}
 	for _, p := range noteParagraphs(note) {

@@ -537,11 +537,17 @@ func (fw *fb2Writer) poem(p *Poem) {
 		fw.epigraph(e)
 	}
 	for _, st := range p.Stanzas {
-		if len(st.Lines) == 0 {
-			fw.failf("a stanza without lines")
+		if len(st.Lines) == 0 && st.Title == nil {
+			fw.failf("a stanza without lines or a title")
 			return
 		}
 		fw.start("stanza")
+		if st.Title != nil {
+			fw.title(st.Title)
+		}
+		if len(st.Lines) == 0 {
+			fw.element("v", "")
+		}
 		for _, line := range st.Lines {
 			fw.paragraph("v", line)
 		}

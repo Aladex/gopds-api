@@ -34,7 +34,7 @@ func (c *PreviewChunk) Headings() []PreviewHeading {
 		if block.header == nil {
 			continue
 		}
-		title := strings.TrimSpace(block.header.Title)
+		title := strings.TrimSpace(block.header.TitleText())
 		if title == "" {
 			continue
 		}

@@ -214,14 +214,16 @@ func sectionAsBlocks(s *Section) []Node {
 	return append(flat, s.Items...)
 }
 
-// shapePoem fits a poem's epigraphs and drops stanzas without lines.
+// shapePoem fits a poem's epigraphs and drops only wholly empty stanzas. A
+// titled stanza without verse lines is kept; the writer supplies the empty v
+// required by the FB2 schema.
 func shapePoem(p *Poem) {
 	for i, e := range p.Epigraphs {
 		p.Epigraphs[i] = shapeEpigraph(e)
 	}
 	stanzas := p.Stanzas[:0]
 	for _, st := range p.Stanzas {
-		if st != nil && len(st.Lines) > 0 {
+		if st != nil && (len(st.Lines) > 0 || st.Title != nil) {
 			stanzas = append(stanzas, st)
 		}
 	}

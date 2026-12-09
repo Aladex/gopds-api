@@ -25,8 +25,9 @@ type File struct {
 // converters (utils.BookProcessor's FB2, ZIP, EPUB or MOBI output, or the
 // file name) change, and every bot uploads its files afresh.
 //
+// 4: all body, section and stanza title paragraphs are kept in EPUB (and so MOBI).
 // 3: SVG images and covers are no longer written into EPUB (and so MOBI).
-const ConverterRev = 3
+const ConverterRev = 4
 
 // PrepareFunc produces the file of book in format, reading at most limit
 // bytes: a larger file fails with ErrTooLarge, never read past the limit.

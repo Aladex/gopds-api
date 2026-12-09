@@ -92,6 +92,7 @@ const (
 	ParagraphKindTextAuthor = "text-author"
 	ParagraphKindSubtitle   = "subtitle"
 	ParagraphKindPoem       = "poem"
+	ParagraphKindPoemTitle  = "poem-title"
 	ParagraphKindPoemLine   = "poem-line"
 	ParagraphKindPoemBreak  = "poem-break"
 	ParagraphKindEmptyLine  = "empty-line"
@@ -123,10 +124,12 @@ type FB2Binary struct {
 // FB2Document holds a parsed FB2 body with full structure including sections,
 // paragraphs with inline formatting, binary images, and footnotes.
 type FB2Document struct {
-	Title  string               // Document title from description/title-info
-	Body   *FB2BodySection      // Root container of the main body; never a real chapter
-	Binary map[string]FB2Binary // Binary images (id -> decoded payload + declared type)
-	Notes  []*FB2BodySection    // Footnotes/endnotes from notes body
+	Title           string               // Document title from description/title-info
+	Body            *FB2BodySection      // Root container of the main body; its Title is the body's own title
+	Binary          map[string]FB2Binary // Binary images (id -> decoded payload + declared type)
+	Notes           []*FB2BodySection    // Footnotes/endnotes from notes body
+	NotesBodyTitles []*FB2BodySection    // Ordered titles of the notes bodies themselves
+	SourceIDs       map[string]bool      // Every source XML id, reserved before synthetic EPUB anchors are allocated
 }
 
 // FB2BodySection represents a section (chapter) with nested subsections.
@@ -134,9 +137,10 @@ type FB2Document struct {
 // its Content holds the top-level chapters and any text placed directly
 // under <body>.
 type FB2BodySection struct {
-	ID      string            // Section ID attribute
-	Title   string            // Section title text
-	Content []*FB2ContentItem // Paragraphs and subsections in document order
+	ID              string            // Section ID attribute
+	Title           string            // Non-empty title paragraphs joined for one-line navigation
+	TitleParagraphs []string          // Ordered title paragraphs; empty strings are explicit title blank lines
+	Content         []*FB2ContentItem // Paragraphs and subsections in document order
 }
 
 // FB2ContentItem is one child of a section, in the order it appears in the
@@ -418,6 +422,7 @@ func parseFB2BodyLoose(ctx context.Context, content []byte, quota *parseQuota) (
 	title := extractFirstTagText(segment, "title")
 	if title != "" {
 		section.Title = normalizeWhitespace(title)
+		section.TitleParagraphs = []string{section.Title}
 	}
 	paragraphs, err := extractParagraphs(ctx, segment, quota)
 	if err != nil {
@@ -547,6 +552,7 @@ type fb2BodyState struct {
 	err               error
 	sectionStack      []*FB2BodySection
 	inTitle           bool
+	titleTarget       *FB2BodySection
 	inSubtitle        bool
 	inParagraph       bool
 	inTitleParagraph  bool
@@ -571,6 +577,12 @@ type fb2BodyState struct {
 func (s *fb2BodyState) handleStart(doc *FB2Document, elem xml.StartElement) {
 	local := normalizeName(elem.Name.Local)
 	attrs := normalizeAttrs(elem.Attr)
+	if id := strings.TrimSpace(attrs["id"]); id != "" {
+		if doc.SourceIDs == nil {
+			doc.SourceIDs = make(map[string]bool)
+		}
+		doc.SourceIDs[id] = true
+	}
 
 	if local == binaryElement {
 		s.inBinary = true
@@ -622,6 +634,18 @@ func (s *fb2BodyState) handleStart(doc *FB2Document, elem xml.StartElement) {
 		s.sectionStack = append(s.sectionStack, section)
 	case "title":
 		s.inTitle = true
+		s.titleTarget = nil
+		if !s.inStanza {
+			s.titleTarget = s.currentSection()
+			if s.titleTarget == nil {
+				if s.inNotes {
+					s.titleTarget = &FB2BodySection{}
+					doc.NotesBodyTitles = append(doc.NotesBodyTitles, s.titleTarget)
+				} else {
+					s.titleTarget = ensureBodyRoot(doc)
+				}
+			}
+		}
 	case "subtitle":
 		s.inSubtitle = true
 		s.startTextBlock("subtitle", ParagraphKindSubtitle, attrs)
@@ -655,13 +679,20 @@ func (s *fb2BodyState) handleStart(doc *FB2Document, elem xml.StartElement) {
 	case "p":
 		s.inTitleParagraph = s.inTitle
 		kind := s.defaultParagraphKind()
+		if s.inTitle && s.inStanza {
+			kind = ParagraphKindPoemTitle
+		}
 		s.startTextBlock("p", kind, attrs)
 	case "v":
 		if s.inPoem {
 			s.startTextBlock("v", ParagraphKindPoemLine, attrs)
 		}
 	case "empty-line":
-		s.appendEmptyLine(doc)
+		if s.inTitle && !s.inParagraph && s.titleTarget != nil {
+			s.titleTarget.appendTitleParagraph("")
+		} else {
+			s.appendEmptyLine(doc)
+		}
 	case "strong", "emphasis", "code", "sup", "sub", "a":
 		s.pushInline(local, attrs)
 	case "image":
@@ -712,6 +743,7 @@ func (s *fb2BodyState) handleEnd(doc *FB2Document, elem xml.EndElement) {
 	switch local {
 	case "title":
 		s.inTitle = false
+		s.titleTarget = nil
 	case "subtitle":
 		s.inSubtitle = false
 		s.finishTextBlock(doc, "subtitle")
@@ -885,12 +917,16 @@ func (s *fb2BodyState) finishTextBlock(doc *FB2Document, tag string) {
 		return
 	}
 	text := s.normalizeTextForKind(s.currentParagraph)
-	if text != "" || hasRenderableInline(s.currentParagraph) {
-		if s.inTitleParagraph {
-			if section := s.currentSection(); section != nil && section.Title == "" {
-				section.Title = text
+	if s.inTitleParagraph {
+		if s.inStanza {
+			if text != "" || hasRenderableInline(s.currentParagraph) {
+				s.appendParagraph(doc, s.currentParagraph, text)
 			}
-		} else if s.inTable && s.currentCell != nil {
+		} else if s.titleTarget != nil {
+			s.titleTarget.appendTitleParagraph(text)
+		}
+	} else if text != "" || hasRenderableInline(s.currentParagraph) {
+		if s.inTable && s.currentCell != nil {
 			s.appendCellParagraph(s.currentParagraph)
 		} else {
 			s.appendParagraph(doc, s.currentParagraph, text)

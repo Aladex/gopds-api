@@ -98,7 +98,8 @@ func TestReadDocumentBlocks(t *testing.T) {
 			`<div class="poem"><p>Пять</p><p>Шесть</p></div>`,
 			[]string{"poem{stanza:[Раз/Два];stanza:[Три/Четыре]}", "poem{stanza:[Пять/Шесть]}"}},
 		{"poem-br", `<p class="verse">Раз<br/>Два<br/><br/>Три</p>`, []string{"poem{stanza:[Раз/Два];stanza:[Три]}"}},
-		{"heading-multiline", `<h1>ЧАСТЬ<br/>ПЕРВАЯ</h1>`, []string{"h1:ЧАСТЬ ПЕРВАЯ"}},
+		{"heading-multiline", `<h1>ЧАСТЬ<br/>ПЕРВАЯ</h1>`, []string{"h1:ЧАСТЬ;ПЕРВАЯ"}},
+		{"heading-blank-line", `<h1>ЧАСТЬ<br/><br/>ПЕРВАЯ</h1>`, []string{"h1:ЧАСТЬ;;ПЕРВАЯ"}},
 		{"dinkus", `<p>* * *</p><p>***</p><p>⁂</p>`, []string{"subtitle:* * *", "subtitle:***", "subtitle:⁂"}},
 		{"subtitle-class", `<p class="subtitle">Подзаголовок</p>`, []string{"subtitle:Подзаголовок"}},
 		{"hr", `<p>a</p><hr/><p>b</p>`, []string{"p:a", "empty", "p:b"}},
@@ -191,7 +192,7 @@ func TestReadDocumentClassHeadings(t *testing.T) {
 		{"classes", `<div class="title"><p>Глава 1</p></div><p>текст</p><p class="title2">Раздел</p><div class="title3"><p>Пункт</p></div>` +
 			`<p class="title6">Мелко</p>`,
 			[]string{"h1:Глава 1", "p:текст", "h2:Раздел", "h3:Пункт", "h6:Мелко"}},
-		{"title block of two lines", `<div class="title1"><p>Часть 1</p><p>Начало</p></div>`, []string{"h1:Часть 1 Начало"}},
+		{"title block of two lines", `<div class="title1"><p>Часть 1</p><p>Начало</p></div>`, []string{"h1:Часть 1;Начало"}},
 		{"h-tags", `<h1>Глава 1</h1><p>текст</p><h2>Раздел</h2><h3>Пункт</h3>`, []string{"h1:Глава 1", "p:текст", "h2:Раздел", "h3:Пункт"}},
 		{"part on a section", `<section epub:type="part"><h1>Часть первая</h1><p>вступление</p></section>`,
 			[]string{"h1 part:Часть первая", "p:вступление"}},
