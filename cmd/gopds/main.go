@@ -13,6 +13,7 @@ import (
 	"gopds-api/database"
 	"gopds-api/email"
 	_ "gopds-api/internal/swaggerdocs" // Import to include documentation for Swagger UI
+	"gopds-api/internal/uploadparser"
 	"gopds-api/logging"
 	"gopds-api/middlewares"
 	"gopds-api/services"
@@ -45,7 +46,21 @@ var previewService *services.PreviewService
 const conversionWatchInterval = 10 * time.Minute
 
 func main() {
+	if code, handled := subcommand(os.Args); handled {
+		os.Exit(code)
+	}
 	os.Exit(run())
+}
+
+// subcommand runs the processes that share this binary with the site but not
+// its configuration. It must stay ahead of loadConfiguration: the upload
+// parser may never see config.yaml, which carries the JWT secret and every
+// credential.
+func subcommand(args []string) (code int, handled bool) {
+	if len(args) <= 1 || args[1] != uploadparser.Command {
+		return 0, false
+	}
+	return uploadparser.Main(args[2:]), true
 }
 
 // run is the whole server lifetime. Its exit code goes to os.Exit only after
