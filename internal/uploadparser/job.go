@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"golang.org/x/sys/unix"
 
@@ -29,9 +30,11 @@ const (
 // marker, or an error section and the end marker.
 type jobOp func(ctx context.Context, h *uploadproto.RequestHeader, input []byte, out io.Writer) error
 
-// jobOps are the operations a job accepts. Phase 5 adds process and send.
+// jobOps are the operations a job accepts.
 var jobOps = map[string]jobOp{
-	uploadproto.OpProbe: runProbe,
+	uploadproto.OpProbe:   runProbe,
+	uploadproto.OpProcess: runProcess,
+	uploadproto.OpSend:    runSend,
 }
 
 // JobError carries an owner-visible error class out of a job.
@@ -48,6 +51,7 @@ func runJob(args []string) int {
 	maxProcs := fs.Uint64("max-procs", 0, "RLIMIT_NPROC, 0 to leave it")
 	maxHeader := fs.Int("max-header-bytes", defaultMaxHeaderBytes, "largest request header")
 	maxInput := fs.Int64("max-input-bytes", defaultMaxInputBytes, "largest request input")
+	fs.StringVar(&jobKindlegen, "kindlegen", "", "absolute kindlegen path")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -55,6 +59,9 @@ func runJob(args []string) int {
 		fmt.Fprintln(os.Stderr, "job: limits are required")
 		return exitUsage
 	}
+	// no_new_privs is thread-local on Linux. Keep setup and all job work on
+	// the thread that owns it instead of letting the Go scheduler move us.
+	runtime.LockOSThread()
 	if err := childSetup(*cpuSeconds, *maxFile, *maxProcs); err != nil {
 		fmt.Fprintln(os.Stderr, "job:", err)
 		return exitSetup

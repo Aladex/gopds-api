@@ -81,6 +81,7 @@ func runServe(args []string) int {
 	fs.Uint64Var(&cfg.ChildMaxFileBytes, "child-max-file-bytes", cfg.ChildMaxFileBytes, "RLIMIT_FSIZE of a job")
 	fs.Uint64Var(&cfg.ChildMaxProcs, "child-max-procs", cfg.ChildMaxProcs, "RLIMIT_NPROC of a job, 0 to leave it")
 	fs.StringVar(&cfg.ChildMemLimit, "child-memlimit", cfg.ChildMemLimit, "GOMEMLIMIT of a job")
+	fs.StringVar(&cfg.Kindlegen, "kindlegen", cfg.Kindlegen, "absolute kindlegen path, empty to disable MOBI")
 	printAddr := fs.Bool("print-addr", false, "print the bound address on stdout")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage

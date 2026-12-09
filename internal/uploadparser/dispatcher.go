@@ -47,6 +47,8 @@ type Config struct {
 	ChildMaxProcs uint64
 	// ChildMemLimit is passed to the child as GOMEMLIMIT.
 	ChildMemLimit string
+	// Kindlegen is the absolute path resolved once when the dispatcher starts.
+	Kindlegen string
 }
 
 const (
@@ -63,6 +65,7 @@ const (
 	defaultChildCPUSeconds   = 150
 	defaultChildMaxFileBytes = 256 * mib
 	defaultChildMemLimit     = "1GiB"
+	defaultKindlegen         = "/gopds/kindlegen"
 
 	// waitDelay bounds how long Wait keeps the reply pipe open after the child
 	// exited or was killed while a stray descendant still holds it.
@@ -106,6 +109,7 @@ func DefaultConfig() Config {
 		ChildCPUSeconds:   defaultChildCPUSeconds,
 		ChildMaxFileBytes: defaultChildMaxFileBytes,
 		ChildMemLimit:     defaultChildMemLimit,
+		Kindlegen:         defaultKindlegen,
 	}
 }
 
@@ -130,6 +134,13 @@ type Dispatcher struct {
 // emptyDir outlives a container restart) and, when the dispatcher is PID 1 of
 // its own namespaces, removes any IPC object left behind.
 func NewDispatcher(cfg *Config) (*Dispatcher, error) {
+	if cfg.Kindlegen != "" {
+		absolute, err := filepath.Abs(cfg.Kindlegen)
+		if err != nil {
+			return nil, fmt.Errorf("resolving kindlegen: %w", err)
+		}
+		cfg.Kindlegen = absolute
+	}
 	if err := hardenSelf(); err != nil {
 		return nil, err
 	}
@@ -304,6 +315,7 @@ func (d *Dispatcher) childArgs() []string {
 		"--max-procs", strconv.FormatUint(d.cfg.ChildMaxProcs, 10),
 		"--max-header-bytes", strconv.Itoa(d.cfg.MaxHeaderBytes),
 		"--max-input-bytes", strconv.FormatInt(d.cfg.MaxInputBytes, 10),
+		"--kindlegen", d.cfg.Kindlegen,
 	}
 }
 
