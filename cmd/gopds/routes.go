@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"path"
 	"strings"
 
 	assets "gopds-api"
@@ -25,7 +26,7 @@ import (
 func setupRoutes(
 	route *gin.Engine, donate []config.DonateMethod, search services.PublicSearch, db pg.DBI, authors config.AuthorsConfig,
 ) {
-	route.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	route.GET("/swagger/*any", swaggerUI())
 	setupFileRoutes(route.Group("/files", middlewares.AuthMiddleware()))
 	setupFileRoutes(route.Group("/api/files", middlewares.AuthMiddleware()))
 	setupDefaultRoutes(route, donate)
@@ -43,16 +44,39 @@ func setupRoutes(
 	setupTelegramWebhookRoutes(route.Group("/telegram"))
 	// Add Telegram API routes (requires authentication for bot management)
 	setupTelegramApiRoutes(route.Group("/api/telegram", middlewares.AuthMiddleware()))
-	route.Use(serveStaticFilesMiddleware(NewHTTPFS(assets.Assets)))
-	rootFiles := listRootFiles()
-	for _, file := range rootFiles {
-		route.GET(file, func(c *gin.Context) {
-			setStaticCacheHeaders(c, c.Request.URL.Path)
-			c.FileFromFS("booksdump-frontend/build"+c.Request.URL.Path, NewHTTPFS(assets.Assets))
-		})
-	}
+	setupFrontend(route, NewHTTPFS(assets.Assets))
+}
 
-	route.NoRoute(spaFallbackHandler(NewHTTPFS(assets.Assets)))
+// swaggerUI is the API documentation, with one of its documents left out.
+//
+// swagger-ui ships an OAuth2 redirect page whose one script is inline, and
+// the site's Content-Security-Policy refuses inline script: served, the page
+// would load dead. The API declares no OAuth2 flow that could reach it. So
+// every HTML document under /swagger but the documentation's own page is a
+// 404, which keeps true that no HTML the site serves carries inline script.
+//
+// The rule is applied to the path the documentation's filesystem would open,
+// cleaned as it cleans it: "/oauth2-redirect.html/", "/./oauth2-redirect.html"
+// and "/oauth2-redirect.html/./" are all that one file, and a rule on the raw
+// path would refuse the name and serve the aliases.
+func swaggerUI() gin.HandlerFunc {
+	ui := ginSwagger.WrapHandler(swaggerFiles.Handler)
+	return func(c *gin.Context) {
+		name := path.Clean("/" + c.Param("any"))
+		if strings.HasSuffix(name, ".html") && name != "/index.html" {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		ui(c)
+	}
+}
+
+// setupFrontend serves the frontend build: the static middleware, a route per
+// file of the build's root, and the SPA shell for every other path.
+func setupFrontend(route *gin.Engine, files http.FileSystem) {
+	route.Use(serveStaticFilesMiddleware(files))
+	serveRootFiles(route, files)
+	route.NoRoute(spaFallbackHandler(files))
 }
 
 // spaFallbackHandler distinguishes API/service requests from SPA navigation for

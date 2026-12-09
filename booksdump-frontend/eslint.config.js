@@ -91,4 +91,11 @@ export default tseslint.config(
         files: ['tools/**/*.mjs'],
         languageOptions: { globals: { ...globals.node, ...globals.browser } },
     },
+    {
+        // The entry document's boot script runs in the browser before the app
+        // does. It is not bundled, so there is no importer for the rules above
+        // to learn its globals from.
+        files: ['public/**/*.js'],
+        languageOptions: { globals: { ...globals.browser } },
+    },
 );

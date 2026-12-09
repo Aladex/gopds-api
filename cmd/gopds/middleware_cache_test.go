@@ -14,6 +14,9 @@ import (
 // browsers holding an old copy. Bundler output carries a content hash in the
 // file name, so it can be cached indefinitely — but only if the rule recognizes
 // the directory the bundler actually writes to.
+//
+// The boot script is in the same position as the entry document: it has no
+// hash in its name, and the two only work as a pair.
 func TestSetStaticCacheHeaders(t *testing.T) {
 	const (
 		noCache   = "no-cache"
@@ -30,6 +33,8 @@ func TestSetStaticCacheHeaders(t *testing.T) {
 		{"empty", "", noCache},
 		{"index", "index.html", noCache},
 		{"index with path", "booksdump-frontend/build/index.html", noCache},
+		{"boot script", bootScript, noCache},
+		{"boot script with path", "booksdump-frontend/build" + bootScript, noCache},
 		{"hashed js in assets", "/assets/index-DIf6WHZL.js", immutable},
 		{"hashed css in assets", "/assets/index-B1VKAR7w.css", immutable},
 		{"hashed js in static", "/static/js/main.3ea3fbbb.js", immutable},
