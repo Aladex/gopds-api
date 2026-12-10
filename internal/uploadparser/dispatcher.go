@@ -65,7 +65,7 @@ const (
 	defaultChildCPUSeconds   = 150
 	defaultChildMaxFileBytes = 256 * mib
 	defaultChildMemLimit     = "1GiB"
-	defaultKindlegen         = "/gopds/kindlegen"
+	defaultKindlegen         = "/gopds/kindlegen/kindlegen"
 
 	// waitDelay bounds how long Wait keeps the reply pipe open after the child
 	// exited or was killed while a stray descendant still holds it.
@@ -92,6 +92,10 @@ const (
 	classBadRequest       = "bad_request"
 	classProcessingFailed = "processing_failed"
 
+	kindlegenReasonMissing       = "does not exist"
+	kindlegenReasonDirectory     = "is a directory"
+	kindlegenReasonNotExecutable = "is not executable"
+
 	privateFileMode = 0o600
 	privateDirMode  = 0o700
 )
@@ -111,6 +115,33 @@ func DefaultConfig() Config {
 		ChildMemLimit:     defaultChildMemLimit,
 		Kindlegen:         defaultKindlegen,
 	}
+}
+
+// checkedKindlegen returns an executable regular file unchanged. Every other
+// path disables MOBI for this dispatcher without preventing it from starting.
+func checkedKindlegen(path string) string {
+	if path == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	reason := ""
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		reason = kindlegenReasonMissing
+	case err != nil:
+		reason = "cannot be inspected: " + err.Error()
+	case info.IsDir():
+		reason = kindlegenReasonDirectory
+	case !info.Mode().IsRegular():
+		reason = "is not a regular file"
+	case info.Mode().Perm()&0o111 == 0:
+		reason = kindlegenReasonNotExecutable
+	}
+	if reason == "" {
+		return path
+	}
+	log.Printf("upload-parser: kindlegen %s: %s; MOBI disabled", path, reason)
+	return ""
 }
 
 // Dispatcher runs jobs one at a time.
@@ -141,6 +172,7 @@ func NewDispatcher(cfg *Config) (*Dispatcher, error) {
 		}
 		cfg.Kindlegen = absolute
 	}
+	cfg.Kindlegen = checkedKindlegen(cfg.Kindlegen)
 	if err := hardenSelf(); err != nil {
 		return nil, err
 	}
