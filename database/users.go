@@ -424,6 +424,30 @@ func DeleteUser(id string) error {
 	if err != nil {
 		return fmt.Errorf("deleting a user: bad id %q: %w", id, err)
 	}
+	// A moderator deleted while their decision is in flight: the decision
+	// holds a request and waits on the account, this transaction holds the
+	// account and waits on the request, and PostgreSQL may end this one.
+	// The decision then commits, and the whole deletion runs once more.
+	err = deleteAccount(userID, id, deleteFirstAttempt)
+	if sqlState(err) == sqlStateDeadlock {
+		logging.Warnf("deleting account %d met a deadlock; retrying once", userID)
+		err = deleteAccount(userID, id, deleteRetryAttempt)
+	}
+	return err
+}
+
+// The two attempts of an account deletion.
+const (
+	deleteFirstAttempt = 1
+	deleteRetryAttempt = 2
+)
+
+// accountLocked, when set, runs once the account's row is held: the test of
+// the deadlock retry stops the deletion there.
+var accountLocked func(attempt int)
+
+// deleteAccount is one attempt of DeleteUser, in one transaction.
+func deleteAccount(userID int64, id string, attempt int) (err error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -442,6 +466,9 @@ func DeleteUser(id string) error {
 	if _, err = tx.Exec(`SELECT 1 FROM auth_user WHERE id = ? FOR UPDATE`, userID); err != nil {
 		return err
 	}
+	if accountLocked != nil {
+		accountLocked(attempt)
+	}
 	err = withdrawDeletedAccount(tx.Context(), tx, userID)
 	if err != nil {
 		return err
@@ -451,37 +478,8 @@ func DeleteUser(id string) error {
 		return err
 	}
 
-	// The user's own collections, named once and used three times below.
-	ownCollections := tx.Model((*models.BookCollection)(nil)).
-		Column("id").
-		Where("user_id = ?", id)
-
-	// Votes on those collections were cast by other people, but the collection
-	// is going, so they go with it.
-	if _, err = tx.Model((*models.CollectionVote)(nil)).
-		Where("collection_id IN (?)", ownCollections).
-		Delete(); err != nil {
-		return err
-	}
-
-	if _, err = tx.Exec(
-		`DELETE FROM book_collection_books WHERE book_collection_id IN (SELECT id FROM book_collections WHERE user_id = ?)`,
-		id,
-	); err != nil {
-		return err
-	}
-
-	if _, err = tx.Model((*models.BookCollection)(nil)).
-		Where("user_id = ?", id).
-		Delete(); err != nil {
-		return err
-	}
-
-	// Votes the user cast on anybody's collection.
-	if _, err = tx.Model((*models.CollectionVote)(nil)).
-		Where("user_id = ?", id).
-		Delete(); err != nil {
-		return err
+	if collErr := deleteAccountCollections(tx, id); collErr != nil {
+		return collErr
 	}
 
 	if _, err = tx.Exec(`DELETE FROM favorite_books WHERE user_id = ?`, id); err != nil {
@@ -493,6 +491,44 @@ func DeleteUser(id string) error {
 	}
 
 	return tx.Commit()
+}
+
+// deleteAccountCollections removes the account's own collections, with the
+// votes others cast on them, and the votes the account cast anywhere.
+func deleteAccountCollections(tx *pg.Tx, id string) error {
+	// The user's own collections, named once and used three times below.
+	ownCollections := tx.Model((*models.BookCollection)(nil)).
+		Column("id").
+		Where("user_id = ?", id)
+
+	// Votes on those collections were cast by other people, but the collection
+	// is going, so they go with it.
+	if _, err := tx.Model((*models.CollectionVote)(nil)).
+		Where("collection_id IN (?)", ownCollections).
+		Delete(); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(
+		`DELETE FROM book_collection_books WHERE book_collection_id IN (SELECT id FROM book_collections WHERE user_id = ?)`,
+		id,
+	); err != nil {
+		return err
+	}
+
+	if _, err := tx.Model((*models.BookCollection)(nil)).
+		Where("user_id = ?", id).
+		Delete(); err != nil {
+		return err
+	}
+
+	// Votes the user cast on anybody's collection.
+	if _, err := tx.Model((*models.CollectionVote)(nil)).
+		Where("user_id = ?", id).
+		Delete(); err != nil {
+		return err
+	}
+	return nil
 }
 
 // GetUserByTelegramID finds the library account a Telegram user is bound to:

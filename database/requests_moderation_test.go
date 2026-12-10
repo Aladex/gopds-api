@@ -524,6 +524,59 @@ func TestMailPerUserDayLimit(t *testing.T) {
 	}
 }
 
+// A renewal extends only the owner's own unsent rows, and a row another
+// mailer claimed after the lease ran out stays theirs.
+func TestRenewRequestMailLeases(t *testing.T) {
+	w := newRequestWorld(t)
+	reader := w.user("renew")
+	var ids []int64
+	for i := range 3 {
+		req := w.file(w.user("renew-filer"), "Продление "+string(rune('А'+i)), "", "ru")
+		w.vote(req, reader)
+		var id int64
+		if _, err := w.db.QueryOne(pg.Scan(&id), `INSERT INTO book_request_mail (request_id, user_id, kind)
+			VALUES (?, ?, 'appeared') RETURNING id`, req.ID, reader); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	mine, theirs := "8d2f7a4e-6c0b-4b9e-9a51-3f7c2d1e0a12", "8d2f7a4e-6c0b-4b9e-9a51-3f7c2d1e0a13"
+	opts := LeaseClaimOptions{Limit: 50, Lease: time.Minute, MaxAttempts: 5}
+	if claimed, err := ClaimRequestMail(w.ctx, w.db, mine, opts, 5); err != nil || len(claimed) != 3 {
+		t.Fatalf("claim: %d rows, %v", len(claimed), err)
+	}
+	// Row 0 was sent; row 1's lease ran out and another mailer claimed it.
+	if err := MarkRequestMailSent(w.ctx, w.db, ids[0], mine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec(`UPDATE book_request_mail SET lease_expires_at = now() - interval '1 second'
+		WHERE id = ?`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := ClaimRequestMail(w.ctx, w.db, theirs, opts, 5); err != nil || len(claimed) != 1 {
+		t.Fatalf("the other claim: %d rows, %v", len(claimed), err)
+	}
+
+	held, err := RenewRequestMailLeases(w.ctx, w.db, mine, ids, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || !held[ids[2]] {
+		t.Fatalf("held %v, want only %d", held, ids[2])
+	}
+	if n := w.count(`SELECT count(*) FROM book_request_mail WHERE id = ? AND lease_owner = ?::uuid
+		AND lease_expires_at > now() + interval '50 minutes'`, ids[2], mine); n != 1 {
+		t.Error("the held row's lease was not extended")
+	}
+	if n := w.count(`SELECT count(*) FROM book_request_mail WHERE id = ? AND lease_owner = ?::uuid
+		AND lease_expires_at < now() + interval '2 minutes'`, ids[1], theirs); n != 1 {
+		t.Error("the other mailer's row was touched")
+	}
+	if _, err := RenewRequestMailLeases(w.ctx, w.db, mine, ids, 0); !errors.Is(err, ErrInvalidLeaseOptions) {
+		t.Errorf("a zero lease: %v", err)
+	}
+}
+
 func sorted(ids ...int64) []int64 {
 	out := slices.Clone(ids)
 	slices.Sort(out)

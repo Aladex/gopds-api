@@ -104,9 +104,11 @@ func run() (code int) {
 		}
 	}()
 
-	// The request matcher runs only while requests are on, and stops before
-	// the pool closes: deferred after the shutdown above, it runs before it.
+	// The request matcher and the request mailer run only while requests are
+	// on, and stop before the pool closes: deferred after the shutdown above,
+	// they run before it.
 	defer startRequestMatcher(db, &cfg.Requests)()
+	defer startRequestMailer(db, &cfg.Requests, cfg.ProjectURL)()
 
 	// One search service for every adapter, built on the same pool the
 	// package-global database helpers use.

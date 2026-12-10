@@ -14,6 +14,7 @@ import (
 	"gopds-api/database"
 	migrations "gopds-api/database_migrations"
 	"gopds-api/internal/migrate"
+	"gopds-api/services/requestmail"
 	"gopds-api/services/requestmatcher"
 
 	"github.com/go-pg/pg/v10"
@@ -36,6 +37,17 @@ func startRequestMatcher(db *pg.DB, cfg *config.RequestsConfig) (stop func()) {
 		return func() {}
 	}
 	m := requestmatcher.New(db, cfg)
+	m.Start(context.Background())
+	return m.Stop
+}
+
+// startRequestMailer sends the request mails while requests are on, started
+// and stopped beside the matcher; while they are off nothing starts.
+func startRequestMailer(db *pg.DB, cfg *config.RequestsConfig, projectURL string) (stop func()) {
+	if !cfg.Enabled() {
+		return func() {}
+	}
+	m := requestmail.New(db, cfg, projectURL)
 	m.Start(context.Background())
 	return m.Stop
 }

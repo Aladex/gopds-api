@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"gopds-api/models"
 
@@ -12,7 +13,9 @@ import (
 // The request outbox (book_request_mail). A close inserts its rows in the
 // transaction that decides, one per request, user and kind; the mailer claims
 // due rows under a lease, sends after the decision committed and marks them
-// sent. Delivery is bounded at-least-once, as for the upload outbox.
+// sent. Before each send the mailer renews the lease past the longest send
+// (RenewRequestMailLeases), so a row is sent twice only when its process
+// stalls longer than that lease after the send began.
 //
 // No reader gets more than perUserDay request mails in 24 hours: mails sent in
 // the window and mails leased and not yet sent count, and a row past the limit
@@ -80,6 +83,38 @@ func ClaimRequestMail(ctx context.Context, db *pg.DB, owner string, opts LeaseCl
 		return nil, err
 	}
 	return out, nil
+}
+
+// RenewRequestMailLeases extends the owner's leases on the unsent rows among
+// ids to lease from now and returns the ids it still holds. A row another
+// mailer claimed after this lease ran out is not renewed: a claim replaces
+// the owner in the same row update, so the owner check alone decides.
+func RenewRequestMailLeases(ctx context.Context, db pg.DBI, owner string, ids []int64,
+	lease time.Duration) (map[int64]bool, error) {
+	if !validOwner(owner) {
+		return nil, ErrInvalidLeaseOwner
+	}
+	if lease <= 0 {
+		return nil, ErrInvalidLeaseOptions
+	}
+	held := map[int64]bool{}
+	if len(ids) == 0 {
+		return held, nil
+	}
+	var renewed []int64
+	if _, err := db.QueryContext(ctx, &renewed, `
+		WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at)
+		UPDATE book_request_mail m
+		SET lease_expires_at = c.at + ?2 * interval '1 microsecond'
+		FROM clock c
+		WHERE m.id IN (?0) AND m.lease_owner = ?1::uuid AND m.sent_at IS NULL
+		RETURNING m.id`, pg.In(ids), owner, micros(lease)); err != nil {
+		return nil, fmt.Errorf("renewing request mail leases: %w", err)
+	}
+	for _, id := range renewed {
+		held[id] = true
+	}
+	return held, nil
 }
 
 // MarkRequestMailSent records a sent mail, only for the owner of its lease.

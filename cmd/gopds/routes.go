@@ -9,6 +9,7 @@ import (
 	"gopds-api/api"
 	"gopds-api/config"
 	"gopds-api/database"
+	"gopds-api/logging"
 	"gopds-api/middlewares"
 	"gopds-api/opds"
 	"gopds-api/services"
@@ -40,11 +41,29 @@ func setupRoutes(
 	// Add authenticated API routes with CSRF protection for state-changing operations
 	setupApiRoutes(route.Group("/api", middlewares.AuthMiddleware()), search, db, authors)
 	setupLogoutRoutes(route.Group("/api", middlewares.AuthMiddleware()))
+	// Book requests: while requests.audience is off, not one of their routes
+	// exists.
+	setupRequestRoutes(route, db, cfg)
 	// Add Telegram webhook routes (public, no auth required)
 	setupTelegramWebhookRoutes(route.Group("/telegram"))
 	// Add Telegram API routes (requires authentication for bot management)
 	setupTelegramApiRoutes(route.Group("/api/telegram", middlewares.AuthMiddleware()))
 	setupFrontend(route, NewHTTPFS(assets.Assets))
+}
+
+// setupRequestRoutes registers the book request routes of readers and
+// moderators while requests are on. Their transitions open transactions, so
+// they need the pool itself, not any pg.DBI.
+func setupRequestRoutes(route *gin.Engine, db pg.DBI, c *config.Config) {
+	if c == nil || !c.Requests.Enabled() {
+		return
+	}
+	pool, ok := db.(*pg.DB)
+	if !ok || pool == nil {
+		logging.Errorf("book requests are on but have no database pool; their routes stay off")
+		return
+	}
+	api.SetupRequestRoutes(route, api.NewRequestsAPI(pool, &c.Requests, &c.Uploads))
 }
 
 // swaggerUI is the API documentation, with one of its documents left out.

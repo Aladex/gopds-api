@@ -66,6 +66,11 @@ const dialTimeout = 15 * time.Second
 // minutes is generous for a 24 MiB body. A variable so tests can shorten it.
 var sessionTimeout = 2 * time.Minute
 
+// LongestSend bounds one send from the dial to the last byte: the dial, then
+// the session deadline set once the connection is up. A caller holding a
+// lease over a send needs a lease longer than this.
+func LongestSend() time.Duration { return dialTimeout + sessionTimeout }
+
 // MailConnection opens an authenticated, encrypted session with the mail server.
 //
 // Two ports, two ways in. 465 wants TLS from the first byte. 587 — which is

@@ -186,13 +186,21 @@ func insertRequest(ctx context.Context, tx *pg.Tx, in *NewRequest, openLimit int
 // joinableRequest is the oldest open request a create agrees with, locked,
 // or nil.
 func joinableRequest(ctx context.Context, tx *pg.Tx, in *NewRequest) (*models.Request, error) {
+	return findJoinable(ctx, tx, in.TitleKey, in.Lang, in.Author, true)
+}
+
+// findJoinable is the oldest open request with the title key and language
+// whose persons agree with author's, or nil; locked when lock is set.
+func findJoinable(ctx context.Context, db pg.DBI, titleKey, lang, author string, lock bool) (*models.Request, error) {
+	query := `SELECT * FROM book_request WHERE title_key = ? AND lang = ? AND status IN (?) ORDER BY created_at, id`
+	if lock {
+		query += ` FOR UPDATE`
+	}
 	var open []models.Request
-	if _, err := tx.QueryContext(ctx, &open, `SELECT * FROM book_request
-		WHERE title_key = ? AND lang = ? AND status IN (?)
-		ORDER BY created_at, id FOR UPDATE`, in.TitleKey, in.Lang, pg.In(openStatuses())); err != nil {
+	if _, err := db.QueryContext(ctx, &open, query, titleKey, lang, pg.In(openStatuses())); err != nil {
 		return nil, fmt.Errorf("finding a request to join: %w", err)
 	}
-	persons := requestmatch.Persons(in.Author)
+	persons := requestmatch.Persons(author)
 	for i := range open {
 		if requestmatch.SamePersons(persons, requestmatch.Persons(open[i].Author)) {
 			return &open[i], nil
@@ -430,20 +438,13 @@ func ListPublicRequests(ctx context.Context, db pg.DBI, tab string, userID int64
 		ORDER BY `+order+` LIMIT ?0 OFFSET ?1`, limit, offset, micros(appearedWindow)); err != nil {
 		return nil, fmt.Errorf("listing requests: %w", err)
 	}
-	voted := map[int64]bool{}
-	if userID > 0 && len(reqs) > 0 {
-		ids := make([]int64, 0, len(reqs))
-		for i := range reqs {
-			ids = append(ids, reqs[i].ID)
-		}
-		var mine []int64
-		if _, err := db.QueryContext(ctx, &mine, `SELECT request_id FROM book_request_vote
-			WHERE user_id = ? AND request_id IN (?)`, userID, pg.In(ids)); err != nil {
-			return nil, fmt.Errorf("reading the reader's votes: %w", err)
-		}
-		for _, id := range mine {
-			voted[id] = true
-		}
+	ids := make([]int64, 0, len(reqs))
+	for i := range reqs {
+		ids = append(ids, reqs[i].ID)
+	}
+	voted, err := VotedRequestIDs(ctx, db, userID, ids)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]RequestListItem, 0, len(reqs))
 	for i := range reqs {
@@ -479,24 +480,35 @@ type OwnRequestItem struct {
 	Voting bool
 	// ChangedSince is a status change since the reader last looked.
 	ChangedSince bool
+	// VotedAt is when the reader's vote was cast; nil without one.
+	VotedAt *time.Time
 }
 
 type ownRequestRow struct {
 	models.Request
-	Filed        bool `pg:"filed"`
-	Voting       bool `pg:"voting"`
-	ChangedSince bool `pg:"changed_since"`
+	Filed        bool       `pg:"filed"`
+	Voting       bool       `pg:"voting"`
+	ChangedSince bool       `pg:"changed_since"`
+	VotedAt      *time.Time `pg:"voted_at"`
 }
+
+func (r *ownRequestRow) item() OwnRequestItem {
+	return OwnRequestItem{Request: r.Request, Filed: r.Filed, Voting: r.Voting, ChangedSince: r.ChangedSince,
+		VotedAt: r.VotedAt}
+}
+
+// ownRequestSelect reads requests as user ?0's own list shows them.
+const ownRequestSelect = `SELECT r.*,
+		coalesce(r.filer_id = ?0, false) AS filed, v.user_id IS NOT NULL AS voting,
+		coalesce(r.status_changed_at > v.seen_at, false) AS changed_since, v.created_at AS voted_at
+	FROM book_request r
+	LEFT JOIN book_request_vote v ON v.request_id = r.id AND v.user_id = ?0`
 
 // ListOwnRequests lists every request the user votes on or filed, the open
 // ones first, then the latest change first.
 func ListOwnRequests(ctx context.Context, db pg.DBI, userID int64) ([]OwnRequestItem, error) {
 	var rows []ownRequestRow
-	if _, err := db.QueryContext(ctx, &rows, `SELECT r.*,
-			coalesce(r.filer_id = ?0, false) AS filed, v.user_id IS NOT NULL AS voting,
-			coalesce(r.status_changed_at > v.seen_at, false) AS changed_since
-		FROM book_request r
-		LEFT JOIN book_request_vote v ON v.request_id = r.id AND v.user_id = ?0
+	if _, err := db.QueryContext(ctx, &rows, ownRequestSelect+`
 		WHERE v.user_id IS NOT NULL OR r.filer_id = ?0
 		ORDER BY r.status IN (?1) DESC, r.status_changed_at DESC, r.id DESC`,
 		userID, pg.In(openStatuses())); err != nil {
@@ -504,9 +516,7 @@ func ListOwnRequests(ctx context.Context, db pg.DBI, userID int64) ([]OwnRequest
 	}
 	out := make([]OwnRequestItem, 0, len(rows))
 	for i := range rows {
-		r := &rows[i]
-		out = append(out, OwnRequestItem{Request: r.Request, Filed: r.Filed, Voting: r.Voting,
-			ChangedSince: r.ChangedSince})
+		out = append(out, rows[i].item())
 	}
 	return out, nil
 }

@@ -61,6 +61,11 @@ func line(s string) string {
 	return strings.Join(strings.Fields(scrub(s, false)), " ")
 }
 
+// OneLine is s with every control and format character dropped and its
+// words on one line, single-spaced: how stored request text is quoted
+// outside the site, in a mail.
+func OneLine(s string) string { return line(s) }
+
 func hasLetterOrDigit(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
 }

@@ -2,9 +2,13 @@ package middlewares
 
 import (
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/go-redis/redis"
 )
 
 // The daily limit on new book requests: at most limit creates by one reader in
@@ -75,4 +79,49 @@ func SetRequestClock(now func() time.Time) (restore func()) {
 	previous := requestNow
 	requestNow = now
 	return func() { requestNow = previous }
+}
+
+// The form's last check, per reader: the catalog books it showed. A create
+// records an information pair only for a book its filer's last check showed,
+// so a client cannot plant pairs for books it never saw.
+const (
+	keyPrefixRequestCheck = "request_check:"
+	requestCheckTTL       = 30 * time.Minute
+)
+
+// RememberRequestCheck replaces the reader's last check with the books it
+// showed, for half an hour.
+func RememberRequestCheck(userID int64, bookIDs []int64) error {
+	if rateLimitRedis == nil {
+		return ErrRateLimitUnavailable
+	}
+	body, err := json.Marshal(bookIDs)
+	if err != nil {
+		return fmt.Errorf("encoding a request check: %w", err)
+	}
+	key := keyPrefixRequestCheck + strconv.FormatInt(userID, 10)
+	if err := rateLimitRedis.Set(key, body, requestCheckTTL).Err(); err != nil {
+		return fmt.Errorf("%w: %v", ErrRateLimitUnavailable, err)
+	}
+	return nil
+}
+
+// LastRequestCheck is the books the reader's last check showed; none when it
+// is older than half an hour.
+func LastRequestCheck(userID int64) ([]int64, error) {
+	if rateLimitRedis == nil {
+		return nil, ErrRateLimitUnavailable
+	}
+	body, err := rateLimitRedis.Get(keyPrefixRequestCheck + strconv.FormatInt(userID, 10)).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRateLimitUnavailable, err)
+	}
+	var ids []int64
+	if err := json.Unmarshal(body, &ids); err != nil {
+		return nil, fmt.Errorf("decoding a request check: %w", err)
+	}
+	return ids, nil
 }
