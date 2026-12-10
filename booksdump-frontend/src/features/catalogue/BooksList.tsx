@@ -26,6 +26,7 @@ import ConversionBackdrop from '@/features/catalogue/ConversionBackdrop';
 import BookPagination from '@/features/catalogue/BookPagination';
 import EditBookDialog from '@/features/catalogue/EditBookDialog';
 import EmptyList, { LanguageEmpty } from '@/features/catalogue/EmptyList';
+import NotFoundActions, { SearchTail } from '@/features/catalogue/NotFoundActions';
 import { useBookLanguage } from '@/features/catalogue/hooks/useBookLanguage';
 import RescanPreviewDialog from '@/features/catalogue/RescanPreviewDialog';
 import BookPreviewDialog from '@/features/catalogue/BookPreviewDialog';
@@ -234,10 +235,12 @@ const BooksList: React.FC = () => {
                                       })
                             }
                             onShowAll={() => choose(ALL_LANGUAGES)}
+                            after={<NotFoundActions />}
                         />
                     ) : (
-                        <div className="rounded border border-border bg-card p-8">
-                            <p className="text-center text-lg">{t('noBooksFound')}</p>
+                        <div className="rounded border border-border bg-card p-8 text-center">
+                            <p className="m-0 text-lg">{t('noBooksFound')}</p>
+                            <NotFoundActions />
                         </div>
                     )}
                 </div>
@@ -278,6 +281,7 @@ const BooksList: React.FC = () => {
                             />
                         </div>
                     ))}
+                    <SearchTail page={page} totalPages={state.totalPages} />
                     <div className="mt-auto pt-4">
                         <BookPagination
                             totalPages={state.totalPages}

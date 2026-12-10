@@ -8,6 +8,7 @@ import privateRoutes from '@/app/routes/privateRoutes';
 import legacyRoutes from '@/app/routes/legacyRoutes';
 import adminRoutes from '@/app/routes/adminRoutes';
 import uploadsRoutes from '@/app/routes/uploadsRoutes';
+import requestsRoutes from '@/app/routes/requestsRoutes';
 import notFoundRoutes from '@/app/routes/notFoundRoutes';
 import { InterfaceLanguageProvider } from '@/context/InterfaceLanguageContext';
 import { useAuth } from '@/context/AuthContext';
@@ -36,6 +37,7 @@ const App: React.FC<{ isAuthenticated: boolean }> = memo(() => {
             {legacyRoutes}
             {adminRoutes}
             {uploadsRoutes}
+            {requestsRoutes}
             {notFoundRoutes}
         </Routes>
     );

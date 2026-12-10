@@ -36,6 +36,8 @@ import TelegramSettings, {
 } from '@/features/telegram/TelegramSettings';
 import type { ProfileSection } from '@/features/profile/ProfileOpenerContext';
 import { useUploadsAccessFor } from '@/features/uploads/uploadsAccess';
+import { useRequestsAccessFor } from '@/features/requests/useRequestsAvailable';
+import { queueCount } from '@/features/moderation/queueCount';
 
 /**
  * ProfileLinkRow is a way out of the profile to a page of the reader's own:
@@ -231,11 +233,29 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
         onClose();
     };
 
-    // The uploads and the moderation queue, once the server has said they
-    // are open to this reader.
+    // The uploads, the requests and the moderation queue, once the server
+    // has said they are open to this reader. Each feature stands alone.
     const access = useUploadsAccessFor(user);
+    const requests = useRequestsAccessFor(user);
     const uploadsOpen = access.available === true;
-    const moderator = uploadsOpen && Boolean(user?.is_moderator || user?.is_superuser);
+    const requestsOpen = requests.available;
+    const ownOpen = uploadsOpen || requestsOpen;
+    const moderator =
+        (uploadsOpen || requestsOpen) && Boolean(user?.is_moderator || user?.is_superuser);
+    // One row for both: what changed in each, and it leads to what changed.
+    const requestsChanged = requestsOpen ? (requests.summary?.changed ?? 0) : 0;
+    const changedCount = requestsChanged + (uploadsOpen && access.changed ? 1 : 0);
+    const ownPath =
+        requestsOpen && !(requestsChanged === 0 && uploadsOpen && access.changed)
+            ? '/requests/mine'
+            : '/uploads';
+    const ownLabel =
+        requestsOpen && uploadsOpen
+            ? t('requests.profileLink')
+            : requestsOpen
+              ? t('requests.mine.onlyTitle')
+              : t('uploads.link');
+    const queue = queueCount(access.pending, requests.queue);
 
     // An empty new password is "no change", so the Save is held only while a
     // password is being typed that the server would refuse as too short.
@@ -257,16 +277,22 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
                 phone's header has no section links; a desktop's row has the
                 moderation queue and the admin panel, so only the sheet lists
                 them. The uploads have no section of their own, so both do. */}
-            {(uploadsOpen || (inSheet && (moderator || user?.is_superuser))) && (
+            {(ownOpen || (inSheet && (moderator || user?.is_superuser))) && (
                 <div className="mt-3 flex flex-col gap-2">
-                    {uploadsOpen && (
+                    {ownOpen && (
                         <ProfileLinkRow
-                            to="/uploads"
+                            to={ownPath}
                             icon={BookUp}
-                            label={t('uploads.link')}
+                            label={ownLabel}
                             onClick={handleClose}
                         >
-                            {access.changed && (
+                            {requestsOpen && changedCount > 0 && (
+                                <Badge variant="secondary" className="tabular-nums">
+                                    <span className="sr-only">{`${t('requests.profileBadge')}: `}</span>
+                                    {changedCount}
+                                </Badge>
+                            )}
+                            {!requestsOpen && access.changed && (
                                 <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
                                     <span
                                         aria-hidden="true"
@@ -279,15 +305,15 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
                     )}
                     {inSheet && moderator && (
                         <ProfileLinkRow
-                            to="/moderation/uploads"
+                            to={uploadsOpen ? '/moderation/uploads' : '/moderation/requests'}
                             icon={ClipboardCheck}
                             label={t('moderation.link')}
                             onClick={handleClose}
                         >
-                            {access.pending && (
+                            {queue && (
                                 <Badge variant="secondary" className="tabular-nums">
                                     <span className="sr-only">{`${t('moderation.queueBadge')}: `}</span>
-                                    {access.pending}
+                                    {queue}
                                 </Badge>
                             )}
                         </ProfileLinkRow>

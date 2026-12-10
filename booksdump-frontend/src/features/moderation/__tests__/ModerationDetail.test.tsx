@@ -224,6 +224,27 @@ describe('ModerationDetail', () => {
         expect(screen.getByRole('cell', { name: 'Русский' })).toBeInTheDocument();
     });
 
+    it('names genres as the catalogue titles them, and an untitled code as itself', async () => {
+        const meta = {
+            title: 'Стихи разных лет',
+            authors: [{ first: 'Николай', last: 'Глазков' }],
+            lang: 'ru',
+            genres: ['prose_rus_classic', 'zz_not_a_genre'],
+        };
+        api.getModerationUpload.mockResolvedValue(
+            moderationUpload({
+                extracted_meta: meta,
+                edited_meta: null,
+                final_meta: null,
+                genre_titles: { prose_rus_classic: 'Русская классика' },
+            }),
+        );
+        renderDetail();
+        expect(
+            await screen.findByRole('cell', { name: 'Русская классика, zz_not_a_genre' }),
+        ).toBeInTheDocument();
+    });
+
     it('names a failure in words, and a class it has no words for by the general ones', async () => {
         api.getModerationUpload.mockResolvedValueOnce(
             moderationUpload({
@@ -308,5 +329,59 @@ describe('ModerationDetail', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Одобрить' }));
         await waitFor(() => expect(api.getModerationUpload).toHaveBeenCalledTimes(2));
         expect(await screen.findByText('Отклонено')).toBeInTheDocument();
+    });
+});
+
+describe('ModerationDetail and book requests', () => {
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        await act(() => i18n.changeLanguage('ru'));
+    });
+
+    const request = (over: Record<string, unknown> = {}) => ({
+        id: 'r-1',
+        title: 'Стихи разных лет',
+        author: 'Николай Глазков',
+        voters: 2,
+        status: 'waiting' as const,
+        ...over,
+    });
+
+    it('says which request the file answers, and who will be written to', async () => {
+        api.getModerationUpload.mockResolvedValue(
+            moderationUpload({ requests: { linked: request(), similar: [] } }),
+        );
+        renderDetail();
+        expect(
+            await screen.findByText(
+                'Совпадает с заявкой «Стихи разных лет». Её ждут 2 человека, после одобрения им придёт письмо.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('names a similar request without promising a letter, and links it', async () => {
+        api.getModerationUpload.mockResolvedValue(
+            moderationUpload({
+                requests: {
+                    linked: null,
+                    similar: [request({ id: 'r-2', title: 'Стихи', voters: 5 })],
+                },
+            }),
+        );
+        renderDetail();
+        const line = await screen.findByText(/Похоже на заявку «Стихи» \(ждут 5\)/);
+        expect(line).not.toHaveTextContent('письмо');
+        expect(screen.queryByText(/придёт письмо/)).toBeNull();
+        expect(screen.getByRole('link', { name: /Похоже на заявку «Стихи»/ })).toHaveAttribute(
+            'href',
+            '/moderation/requests#request-r-2',
+        );
+    });
+
+    it('has no request block while requests are off', async () => {
+        api.getModerationUpload.mockResolvedValue(moderationUpload());
+        renderDetail();
+        await screen.findByRole('button', { name: 'Отклонить' });
+        expect(screen.queryByText(/заявк/i)).toBeNull();
     });
 });

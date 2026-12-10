@@ -22,6 +22,7 @@ import {
 } from '@/api/moderation';
 import BookPreviewDialog from '@/features/catalogue/BookPreviewDialog';
 import { MODERATION_UPLOADS_PATH } from '@/features/moderation/ModerationQueue';
+import { MODERATION_REQUESTS_PATH } from '@/features/moderation/RequestQueue';
 import {
     StatusChip,
     ago,
@@ -36,7 +37,10 @@ import { POLL_MS } from '@/features/uploads/UploadSheet';
 /** The server's cap on a reason, mirrored so the field stops where it would refuse. */
 const MAX_REASON = 1000;
 
-type MetaRow = { key: string; value: (meta: UploadMeta) => string };
+/** The catalogue's titles of genre codes, as the server resolved them. */
+type GenreTitles = Record<string, string>;
+
+type MetaRow = { key: string; value: (meta: UploadMeta, genres: GenreTitles) => string };
 
 /** The fields a moderator compares, in the order the catalogue card shows them. */
 const META_ROWS: MetaRow[] = [
@@ -53,7 +57,10 @@ const META_ROWS: MetaRow[] = [
         value: (m) =>
             m.lang && isLanguageSupported(m.lang) ? getLanguageInfo(m.lang).name : (m.lang ?? ''),
     },
-    { key: 'genres', value: (m) => (m.genres ?? []).join(', ') },
+    {
+        key: 'genres',
+        value: (m, genres) => (m.genres ?? []).map((code) => genres[code] ?? code).join(', '),
+    },
     { key: 'year', value: (m) => m.year ?? '' },
     { key: 'publisher', value: (m) => m.publisher ?? '' },
     { key: 'isbn', value: (m) => m.isbn ?? '' },
@@ -77,13 +84,14 @@ const Section: React.FC<React.PropsWithChildren<{ title: string }>> = ({ title, 
  */
 const MetaTable: React.FC<{ upload: ModerationUpload }> = ({ upload }) => {
     const { t } = useTranslation();
+    const genres = upload.genre_titles ?? {};
     const versions = [
         { key: 'colExtracted', meta: upload.extracted_meta ?? upload.meta },
         { key: 'colEdited', meta: upload.edited_meta },
         { key: 'colFinal', meta: upload.final_meta },
     ].filter((version): version is { key: string; meta: UploadMeta } => Boolean(version.meta));
     const same = (a: UploadMeta, b: UploadMeta) =>
-        META_ROWS.every((row) => row.value(a) === row.value(b));
+        META_ROWS.every((row) => row.value(a, genres) === row.value(b, genres));
     const columns: { keys: string[]; meta: UploadMeta }[] = [];
     for (const version of versions) {
         const last = columns[columns.length - 1];
@@ -93,7 +101,9 @@ const MetaTable: React.FC<{ upload: ModerationUpload }> = ({ upload }) => {
             columns.push({ keys: [version.key], meta: version.meta });
         }
     }
-    const rows = META_ROWS.filter((row) => columns.some((column) => row.value(column.meta) !== ''));
+    const rows = META_ROWS.filter((row) =>
+        columns.some((column) => row.value(column.meta, genres) !== ''),
+    );
     if (columns.length === 0) return null;
     const first = columns[0].meta;
 
@@ -131,10 +141,10 @@ const MetaTable: React.FC<{ upload: ModerationUpload }> = ({ upload }) => {
                                 {t(`moderation.meta.${row.key}`)}
                             </th>
                             {columns.map((column, index) => {
-                                const value = row.value(column.meta);
+                                const value = row.value(column.meta, genres);
                                 // A value that differs from the file's is the
                                 // one to look at, so it is the one in weight.
-                                const changed = index > 0 && value !== row.value(first);
+                                const changed = index > 0 && value !== row.value(first, genres);
                                 return (
                                     <td
                                         key={column.keys[0]}
@@ -407,6 +417,32 @@ const ModerationDetail: React.FC = () => {
                             {upload.uploader?.username ?? t('moderation.accountDeleted')}
                         </span>
                     </div>
+
+                    {upload.requests &&
+                        (upload.requests.linked || upload.requests.similar.length > 0) && (
+                            <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-sm leading-5">
+                                {upload.requests.linked && (
+                                    <span className="break-words">
+                                        {t('moderation.upload.linked', {
+                                            title: upload.requests.linked.title,
+                                            count: upload.requests.linked.voters,
+                                        })}
+                                    </span>
+                                )}
+                                {upload.requests.similar.map((request) => (
+                                    <Link
+                                        key={request.id}
+                                        to={`${MODERATION_REQUESTS_PATH}#request-${encodeURIComponent(request.id)}`}
+                                        className="break-words"
+                                    >
+                                        {t('moderation.upload.similar', {
+                                            title: request.title,
+                                            count: request.voters,
+                                        })}
+                                    </Link>
+                                ))}
+                            </div>
+                        )}
 
                     {upload.decided_by_name && upload.decided_at && (
                         <div className="flex flex-col gap-1 border-t border-border pt-3 text-sm">

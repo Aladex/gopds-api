@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 
 export interface NavItem {
     /** Stable key, independent of the translated label. */
-    id: 'books' | 'favourites' | 'collections' | 'moderation' | 'admin';
+    id: 'books' | 'favourites' | 'collections' | 'requests' | 'moderation' | 'admin';
     label: string;
     /** A count beside the label: the moderation queue's length. */
     count?: string;
@@ -29,8 +29,10 @@ export interface NavItem {
  */
 export function useNavItems(
     isSuperuser: boolean,
-    /** Given to a moderator once uploads are open to them: the queue and its length. */
-    moderation?: { count?: string } | null,
+    /** Given to a moderator once uploads or requests are open to them: the queue and its length. */
+    moderation?: { count?: string; path?: string } | null,
+    /** «Мам, купи», once the server has said requests are open to this reader. */
+    requests = false,
 ): NavItem[] {
     const { t } = useTranslation();
 
@@ -49,11 +51,21 @@ export function useNavItems(
             regex: /^\/collections/,
         },
     ];
+    if (requests) {
+        // The reader's own requests live on «Заявки и загрузки», a page of no
+        // section, so the section does not claim /requests/mine.
+        items.push({
+            id: 'requests',
+            label: t('requests.section'),
+            path: '/requests',
+            regex: /^\/requests(?!\/mine)(?:\/|$|\?)/,
+        });
+    }
     if (moderation) {
         items.push({
             id: 'moderation',
             label: t('moderation.link'),
-            path: '/moderation/uploads',
+            path: moderation.path ?? '/moderation/uploads',
             regex: /^\/moderation(?:\/|$)/,
             count: moderation.count,
         });

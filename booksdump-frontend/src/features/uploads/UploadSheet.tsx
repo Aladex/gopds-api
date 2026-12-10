@@ -9,6 +9,7 @@ import { Button } from '@/shared/ui/button';
 import { Progress } from '@/shared/ui/progress';
 import { isApiError } from '@/api/errors';
 import { getUpload, uploadFile, type OwnUpload } from '@/api/uploads';
+import { linkUpload } from '@/api/requests';
 import UploadDraftForm from '@/features/uploads/UploadDraftForm';
 import { catalogBookPath, formatSize } from '@/features/uploads/uploadText';
 
@@ -37,6 +38,12 @@ type UploadSheetProps = {
     resume?: OwnUpload | null;
     /** Something in the reader's uploads changed: the list asks again. */
     onChanged: () => void;
+    /**
+     * The request this file answers («У меня есть файл»): once the intake has
+     * taken the file it is linked to the request, while it is still being
+     * parsed and so long before it can be sent for review.
+     */
+    forRequest?: { id: string; title: string } | null;
 };
 
 /**
@@ -50,7 +57,13 @@ type UploadSheetProps = {
  * upload waits in the list. A file the catalogue already has, or one the
  * reader sent before, is said as such, and a refusal names its reason.
  */
-const UploadSheet: React.FC<UploadSheetProps> = ({ open, onOpenChange, resume, onChanged }) => {
+const UploadSheet: React.FC<UploadSheetProps> = ({
+    open,
+    onOpenChange,
+    resume,
+    onChanged,
+    forRequest,
+}) => {
     const { t, i18n } = useTranslation();
     // The page mounts the sheet afresh for each opening, so it starts at the
     // draft it was opened for, or at the picker.
@@ -124,6 +137,12 @@ const UploadSheet: React.FC<UploadSheetProps> = ({ open, onOpenChange, resume, o
             if (answer.result === 'accepted') {
                 onChanged();
                 setStage({ kind: 'processing', id: answer.id });
+                if (forRequest) {
+                    linkUpload(forRequest.id, answer.id).then(
+                        () => toast.success(t('requests.linked', { title: forRequest.title })),
+                        () => toast.error(t('requests.linkFailed')),
+                    );
+                }
             } else if (answer.result === 'exists') {
                 setStage({ kind: 'exists', bookId: answer.bookId });
             } else if (answer.result === 'exists_upload') {
@@ -169,7 +188,14 @@ const UploadSheet: React.FC<UploadSheetProps> = ({ open, onOpenChange, resume, o
             case 'processing':
                 return t('uploads.sheet.processingHint');
             default:
-                return t('uploads.sheet.pickHint');
+                return forRequest ? (
+                    <>
+                        {t('uploads.sheet.pickHint')}{' '}
+                        {t('requests.forRequest', { title: forRequest.title })}
+                    </>
+                ) : (
+                    t('uploads.sheet.pickHint')
+                );
         }
     })();
 

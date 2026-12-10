@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router';
+import { Link, Navigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { BookOpen, Download, Upload } from 'lucide-react';
 
-import PageTabs from '@/shared/layout/PageTabs';
+import OwnPagesHeader from '@/features/requests/OwnPagesHeader';
 import ResponsiveSheet from '@/shared/components/ResponsiveSheet';
 import ListSheet, { LIST_SHEET_ROW_CLASS } from '@/shared/components/ListSheet';
 import { Button } from '@/shared/ui/button';
@@ -236,7 +236,6 @@ const UploadRow: React.FC<RowProps> = ({ upload, onContinue, onWithdraw, onRead 
  */
 const UploadsPage: React.FC = () => {
     const { t } = useTranslation();
-    const { pathname } = useLocation();
     const { user } = useAuth();
     const access = useUploadsAccess();
     const account = user?.username ?? '';
@@ -355,12 +354,7 @@ const UploadsPage: React.FC = () => {
 
     return (
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-            <h1 className="m-0 text-xl leading-7 font-semibold">{t('uploads.title')}</h1>
-            <PageTabs
-                label={t('uploads.tabsLabel')}
-                pathname={pathname}
-                tabs={[{ path: UPLOADS_PATH, label: t('uploads.tab') }]}
-            />
+            <OwnPagesHeader />
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-[13px] text-muted-foreground">{t('uploads.formats')}</span>
                 <Button
@@ -387,9 +381,6 @@ const UploadsPage: React.FC = () => {
                     </Button>
                 </div>
             )}
-            {load === 'loading' && (
-                <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
-            )}
             {load === 'ready' && rows.length === 0 && (
                 <p className="m-0 py-4 text-sm text-muted-foreground">{t('uploads.empty')}</p>
             )}
@@ -411,11 +402,20 @@ const UploadsPage: React.FC = () => {
                     ))}
                 </ul>
             )}
+            {/* Under the rows, where the next page will land. */}
+            {load === 'loading' && (
+                <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
+            )}
             {load === 'ready' && hasMore && (
                 <Button
                     variant="outline"
                     className="self-start"
-                    onClick={() => setPage((n) => n + 1)}
+                    onClick={() => {
+                        // Loading first: the button goes until the page lands,
+                        // so a second click cannot skip it.
+                        setLoad('loading');
+                        setPage((n) => n + 1);
+                    }}
                 >
                     {t('uploads.more')}
                 </Button>

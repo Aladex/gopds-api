@@ -15,12 +15,14 @@ import { CONTENT_COLUMN, PHONE_QUERY } from '@/shared/layout/breakpoints';
 import NavUnderline from '@/shared/layout/NavUnderline';
 import { activeNavItem, useNavItems, type NavItem } from '@/shared/layout/navItems';
 import { useUploadsAccessFor } from '@/features/uploads/uploadsAccess';
+import { useRequestsAccessFor } from '@/features/requests/useRequestsAvailable';
+import { queueCount } from '@/features/moderation/queueCount';
 
 /** The sections that are somewhere to work rather than to read. */
 const WORKSPACES: ReadonlySet<NavItem['id']> = new Set(['moderation', 'admin']);
 
 /** The pages of the reader's own, which are no section of the row's. */
-const OWN_PAGES = /^\/uploads(?:\/|$)/;
+const OWN_PAGES = /^\/(?:uploads|requests\/mine)(?:\/|$)/;
 
 /**
  * SectionRow is the one place the sections live, under the header, at every
@@ -70,11 +72,20 @@ const SectionRow: React.FC = () => {
     const isPhone = useMediaQuery(PHONE_QUERY);
 
     const access = useUploadsAccessFor(user);
+    const requests = useRequestsAccessFor(user);
     const moderator =
-        Boolean(user?.is_moderator || user?.is_superuser) && access.available === true;
+        Boolean(user?.is_moderator || user?.is_superuser) &&
+        (access.available === true || requests.available);
     const items = useNavItems(
         Boolean(user?.is_superuser),
-        moderator ? { count: access.pending } : null,
+        moderator
+            ? {
+                  count: queueCount(access.pending, requests.queue),
+                  // Requests alone: the uploads tab would only 404.
+                  path: access.available === true ? '/moderation/uploads' : '/moderation/requests',
+              }
+            : null,
+        requests.available,
     );
     // Workspaces rather than somewhere to read, and a phone reaches them
     // through the profile.

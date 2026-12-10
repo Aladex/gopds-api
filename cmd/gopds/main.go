@@ -155,7 +155,7 @@ func run() (code int) {
 	route := gin.New()
 	setupMiddleware(route)
 	setupRoutes(route, cfg.Donate, searchService, db, cfg.Authors)
-	setupUploadRoutes(route, newUploadIntake(db, &cfg.Uploads), newUploadsAPI(db, &cfg.Uploads, previewService))
+	setupUploadRoutes(route, newUploadIntake(db, &cfg.Uploads), newUploadsAPI(db, &cfg.Uploads, previewService).WithRequests(&cfg.Requests))
 
 	return serveUntilShutdown(route)
 }

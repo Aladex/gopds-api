@@ -179,6 +179,20 @@ func (h *UploadsAPI) answerModeratorView(c *gin.Context, up *models.Upload) {
 	}
 	view := views[0]
 	view.WithDetail(up)
+	titles, err := database.GenreTitles(c.Request.Context(), h.db, view.GenreCodes())
+	if err != nil {
+		h.unavailable(c, "reading the genre titles of an upload", err)
+		return
+	}
+	view.GenreTitles = titles
+	if h.requests != nil && h.requests.Admits(c.GetBool("is_moderator")) {
+		linked, similar, err := database.RequestsForUpload(c.Request.Context(), h.db, up.ID)
+		if err != nil {
+			h.unavailable(c, "reading the requests of an upload", err)
+			return
+		}
+		view.Requests = models.NewUploadRequestsView(linked, similar)
+	}
 	c.JSON(http.StatusOK, view)
 }
 

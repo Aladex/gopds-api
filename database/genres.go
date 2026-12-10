@@ -1,6 +1,8 @@
 package database
 
 import (
+	"context"
+	"fmt"
 	"strings"
 
 	"gopds-api/logging"
@@ -109,4 +111,23 @@ func GetSampleBooksForGenre(genreID int64) ([]GenreSampleBook, error) {
 		})
 	}
 	return result, nil
+}
+
+// GenreTitles maps the given genre codes to their catalog titles. A code
+// the catalog does not have, or has without a title, is left out, so the
+// caller shows it as the code it is.
+func GenreTitles(ctx context.Context, db pg.DBI, codes []string) (map[string]string, error) {
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	var rows []models.Genre
+	if _, err := db.QueryContext(ctx, &rows, `SELECT genre, title FROM opds_catalog_genre
+		WHERE genre IN (?) AND title <> ''`, pg.In(codes)); err != nil {
+		return nil, fmt.Errorf("reading genre titles: %w", err)
+	}
+	titles := make(map[string]string, len(rows))
+	for _, row := range rows {
+		titles[row.Genre] = row.Title
+	}
+	return titles, nil
 }

@@ -34,6 +34,16 @@ const uploads = vi.hoisted(() => ({
     state: { changed: false } as { available?: boolean; changed: boolean; pending?: string },
 }));
 vi.mock('@/features/uploads/uploadsAccess', () => ({ useUploadsAccessFor: () => uploads.state }));
+const requests = vi.hoisted(() => ({
+    state: { available: false, known: true } as {
+        available: boolean;
+        known: boolean;
+        queue?: number;
+    },
+}));
+vi.mock('@/features/requests/useRequestsAvailable', () => ({
+    useRequestsAccessFor: () => requests.state,
+}));
 
 const phone = { current: false };
 vi.mock('@/shared/hooks/useMediaQuery', () => ({
@@ -69,6 +79,7 @@ beforeEach(() => {
     listAuthors.mockResolvedValue({ authors: [], length: 22, total: 213 });
     searchState.searchItem = '';
     uploads.state = { changed: false };
+    requests.state = { available: false, known: true };
 });
 
 describe('SectionRow marks', () => {
@@ -311,6 +322,54 @@ describe('SectionRow on a page of the reader’s own', () => {
     it('marks no section on the uploads page', () => {
         renderRow('/uploads');
         expect(screen.queryByRole('link', { current: 'page' })).toBeNull();
+    });
+});
+
+describe('SectionRow «Мам, купи»', () => {
+    it('draws the section after Подборки once requests are open, and marks it current', () => {
+        requests.state = { available: true, known: true };
+        renderRow('/requests?tab=buying');
+        const names = screen.getAllByRole('link').map((each) => each.textContent);
+        expect(names.slice(0, 4)).toEqual([
+            'booksTab',
+            'favouritesTab',
+            'collectionsTab',
+            'requests.section',
+        ]);
+        expect(link('requests.section')).toHaveAttribute('href', '/requests');
+        expect(current()).toBe(link('requests.section'));
+    });
+
+    it('leaves it out while requests are closed', () => {
+        renderRow('/books/page/1');
+        expect(screen.queryByRole('link', { name: 'requests.section' })).toBeNull();
+    });
+
+    it('marks no section on the reader’s own requests', () => {
+        requests.state = { available: true, known: true };
+        renderRow('/requests/mine');
+        expect(screen.queryByRole('link', { current: 'page' })).toBeNull();
+    });
+
+    it('gives a moderator the queue of requests alone, and sums both queues', () => {
+        authState.user = {
+            username: 'mod',
+            is_superuser: false,
+            books_lang: 'ru',
+            is_moderator: true,
+        } as typeof authState.user;
+        requests.state = { available: true, known: true, queue: 3 };
+        const first = renderRow('/books/page/1');
+        const queue = screen.getByRole('link', { name: /moderation\.link/ });
+        expect(queue).toHaveAttribute('href', '/moderation/requests');
+        expect(queue).toHaveTextContent('3');
+        first.unmount();
+
+        uploads.state = { available: true, changed: false, pending: '20+' };
+        renderRow('/books/page/1');
+        const both = screen.getByRole('link', { name: /moderation\.link/ });
+        expect(both).toHaveAttribute('href', '/moderation/uploads');
+        expect(both).toHaveTextContent('23+');
     });
 });
 

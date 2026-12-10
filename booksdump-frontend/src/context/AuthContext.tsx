@@ -11,6 +11,7 @@ import React, {
 import * as authApi from '@/api/auth';
 import type { User } from '@/api/auth';
 import { notifyAuthIdentityChanged, setSessionExpiredHandler } from '@/api/http';
+import { resetRequestsAccess } from '@/features/requests/useRequestsAvailable';
 import { isApiError } from '@/api/errors';
 import { useNavigate } from 'react-router';
 
@@ -60,6 +61,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         if (identityRef.current !== nextIdentity) {
             identityRef.current = nextIdentity;
             notifyAuthIdentityChanged();
+            resetRequestsAccess();
         }
         setUserState(newUser);
     }, []);

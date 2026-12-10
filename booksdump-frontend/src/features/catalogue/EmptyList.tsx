@@ -26,6 +26,8 @@ type LanguageEmptyProps = {
     body: React.ReactNode;
     onShowAll: () => void;
     children?: React.ReactNode;
+    /** Below the card's own action: what else the reader can do. */
+    after?: React.ReactNode;
 };
 
 /**
@@ -33,7 +35,12 @@ type LanguageEmptyProps = {
  * so the page says so and offers to take it off. Outlined, so it does not read as
  * the page's way to read something.
  */
-export const LanguageEmpty: React.FC<LanguageEmptyProps> = ({ body, onShowAll, children }) => {
+export const LanguageEmpty: React.FC<LanguageEmptyProps> = ({
+    body,
+    onShowAll,
+    children,
+    after,
+}) => {
     const { t } = useTranslation();
     return (
         <EmptyList
@@ -47,6 +54,7 @@ export const LanguageEmpty: React.FC<LanguageEmptyProps> = ({ body, onShowAll, c
                 </Button>
                 {children}
             </div>
+            {after}
         </EmptyList>
     );
 };

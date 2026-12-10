@@ -64,6 +64,17 @@ type UploadsAPI struct {
 	cfg     config.UploadsConfig
 	kindle  *kindlesend.Sender
 	preview UploadPreviewService
+	// requests, once set, adds the request block to an upload's detail.
+	requests *config.RequestsConfig
+}
+
+// WithRequests lets the moderation detail show the book requests an upload
+// answers, while cfg admits the moderator. Nil-safe: uploads off is a nil API.
+func (h *UploadsAPI) WithRequests(cfg *config.RequestsConfig) *UploadsAPI {
+	if h != nil {
+		h.requests = cfg
+	}
+	return h
 }
 
 // NewUploadsAPI serves uploads from db and store (the uploads key, read

@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
 import PrivateRoute from '@/app/PrivateRoute';
+import uploadsRoutes from '@/app/routes/uploadsRoutes';
 
 // The moderation pages are behind requireModerator: a reader without the
 // moderator right is sent to the 404 page before anything is asked of the
@@ -28,6 +29,7 @@ vi.mock('@/features/catalogue/CatalogueSearchContext', () => ({
 }));
 vi.mock('@/features/profile/ProfileDrawer', () => ({ default: () => null }));
 vi.mock('@/features/profile/ProfileDialog', () => ({ default: () => null }));
+vi.mock('@/features/moderation/ModerationPage', () => ({ default: () => <div>moderation</div> }));
 
 const renderModeration = () =>
     render(
@@ -58,5 +60,19 @@ describe('PrivateRoute requireModerator', () => {
         auth.user = { username: 'mod', is_superuser: false, is_moderator: true };
         renderModeration();
         expect(screen.getByText('queue')).toBeInTheDocument();
+    });
+
+    it('turns a reader away from the requests tab too', () => {
+        auth.user = { username: 'reader', is_superuser: false, is_moderator: false };
+        render(
+            <MemoryRouter initialEntries={['/moderation/requests']}>
+                <Routes>
+                    {uploadsRoutes}
+                    <Route path="/404" element={<div>not found</div>} />
+                </Routes>
+            </MemoryRouter>,
+        );
+        expect(screen.getByText('not found')).toBeInTheDocument();
+        expect(screen.queryByText('moderation')).toBeNull();
     });
 });

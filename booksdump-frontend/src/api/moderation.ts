@@ -75,6 +75,26 @@ export interface ModerationUpload {
     can_approve: boolean;
     can_reject: boolean;
     can_retry: boolean;
+    /** The catalogue's titles of the metadata's genre codes; an untitled code is not in it. */
+    genre_titles?: Record<string, string>;
+    /**
+     * The detail only, and only while book requests are open to the
+     * moderator: the request the uploader linked, and the open ones the file
+     * looks like.
+     */
+    requests?: {
+        linked: UploadRequest | null;
+        similar: UploadRequest[];
+    };
+}
+
+/** A book request as an upload's detail names it. */
+export interface UploadRequest {
+    id: string;
+    title: string;
+    author: string;
+    voters: number;
+    status: string;
 }
 
 export interface ModerationPage {

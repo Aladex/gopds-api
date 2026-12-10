@@ -156,6 +156,46 @@ type ModeratorUploadView struct {
 	CanApprove     bool       `json:"can_approve"`
 	CanReject      bool       `json:"can_reject"`
 	CanRetry       bool       `json:"can_retry"`
+	// GenreTitles names the genre codes of the metadata above, as the
+	// catalog titles them; a code without a title is not in it.
+	GenreTitles map[string]string `json:"genre_titles,omitempty"`
+	// Requests is the book requests the upload answers or resembles; absent
+	// while requests are not open to the moderator.
+	Requests *UploadRequestsView `json:"requests,omitempty"`
+}
+
+// UploadRequestsView is the request block of an upload's moderation
+// detail: the request its uploader linked, and the open ones it looks like.
+type UploadRequestsView struct {
+	Linked  *UploadRequestView  `json:"linked"`
+	Similar []UploadRequestView `json:"similar"`
+}
+
+// NewUploadRequestsView is the block of linked and similar: never nil, and
+// its similar list an empty one rather than null.
+func NewUploadRequestsView(linked *Request, similar []Request) *UploadRequestsView {
+	v := &UploadRequestsView{Similar: make([]UploadRequestView, 0, len(similar))}
+	if linked != nil {
+		one := newUploadRequestView(linked)
+		v.Linked = &one
+	}
+	for i := range similar {
+		v.Similar = append(v.Similar, newUploadRequestView(&similar[i]))
+	}
+	return v
+}
+
+func newUploadRequestView(r *Request) UploadRequestView {
+	return UploadRequestView{ID: r.PublicID, Title: r.Title, Author: r.Author, Voters: r.Voters, Status: r.Status}
+}
+
+// UploadRequestView is one request as the upload's detail names it.
+type UploadRequestView struct {
+	ID     uuid.UUID     `json:"id"`
+	Title  string        `json:"title"`
+	Author string        `json:"author"`
+	Voters int           `json:"voters"`
+	Status RequestStatus `json:"status"`
 }
 
 // NewModeratorUploadView is the list's view of up: uploader names the
@@ -180,4 +220,23 @@ func NewModeratorUploadView(up *Upload, uploader *ModerationUser, sameFile *uuid
 func (v *ModeratorUploadView) WithDetail(up *Upload) {
 	v.ExtractedMeta, v.EditedMeta, v.FinalMeta = up.ExtractedMeta, up.EditedMeta, up.FinalMeta
 	v.Report = up.Report
+}
+
+// GenreCodes is every genre code the view's metadata names, each once, in
+// the order they first appear.
+func (v *ModeratorUploadView) GenreCodes() []string {
+	seen := map[string]bool{}
+	var codes []string
+	for _, meta := range []*UploadMetadata{v.Meta, v.ExtractedMeta, v.EditedMeta, v.FinalMeta} {
+		if meta == nil {
+			continue
+		}
+		for _, code := range meta.Genres {
+			if !seen[code] {
+				seen[code] = true
+				codes = append(codes, code)
+			}
+		}
+	}
+	return codes
 }

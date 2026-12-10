@@ -106,6 +106,15 @@ vi.mock('@/api/preview', async () => {
 // in flight.
 vi.mock('@/features/catalogue/ConversionBackdrop', () => ({ default: () => null }));
 
+// What a search offers beyond its results has tests of its own; here only
+// where the list puts it.
+vi.mock('@/features/catalogue/NotFoundActions', () => ({
+    default: () => <div data-testid="not-found-actions" />,
+    SearchTail: ({ page, totalPages }: { page: number; totalPages: number }) => (
+        <div data-testid="search-tail">{`${page}/${totalPages}`}</div>
+    ),
+}));
+
 const getPreview = vi.mocked(previewApi.previewClient.getPreview);
 const listBooks = vi.mocked(booksApi.listBooks);
 const toggleFavourite = vi.mocked(booksApi.toggleFavourite);
@@ -543,6 +552,29 @@ describe('BooksList rendering', () => {
         renderAt('/books/page/1');
 
         expect(await screen.findByText('noBooksFound')).toBeInTheDocument();
+    });
+
+    it('offers the search entry points in both empty cards', async () => {
+        listBooks.mockResolvedValue({ books: [], length: 0 });
+        // Every language: nothing to take off, so the plain card.
+        authState.user.books_lang = '';
+        const plain = renderAt('/search?q=x&type=books', '/search');
+        await screen.findByText('noBooksFound');
+        expect(screen.getByTestId('not-found-actions')).toBeInTheDocument();
+        plain.unmount();
+
+        authState.user.books_lang = 'ru';
+        renderAt('/search?q=x&type=books', '/search');
+        await screen.findByText('empty.showAll');
+        expect(screen.getByTestId('not-found-actions')).toBeInTheDocument();
+    });
+
+    it('hands the tail the page it is on and the count of pages', async () => {
+        // The answer's length is the count of pages.
+        listBooks.mockResolvedValue({ books: [makeBook()], length: 3 });
+        renderAt('/search?q=x&type=books&page=3', '/search');
+        await screen.findByText('Заклятые в любви');
+        expect(screen.getByTestId('search-tail')).toHaveTextContent('3/3');
     });
 
     it('says what favourites are for, to a reader who has none', async () => {

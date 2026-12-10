@@ -31,6 +31,10 @@ vi.mock('@/features/uploads/uploadsAccess', () => ({
     markUploadsSeen: access.markUploadsSeen,
     loadUploadsAccess: access.loadUploadsAccess,
 }));
+// Requests closed: the page is the uploads' alone.
+vi.mock('@/features/requests/useRequestsAvailable', () => ({
+    useRequestsAvailable: () => ({ available: false, known: true }),
+}));
 vi.mock('@/context/AuthContext', () => ({
     useAuth: () => ({ user: { username: 'irina_k', is_moderator: false } }),
 }));
@@ -193,6 +197,21 @@ describe('UploadsPage', () => {
         expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
         expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
         errors.mockRestore();
+    });
+
+    it('does not skip page two when «Показать ещё» is clicked again before its answer', async () => {
+        const first = Array.from({ length: 20 }, (_, i) =>
+            ownUpload({ id: `up-${i}`, status: 'approved', meta: { title: `Upload ${i}` } }),
+        );
+        api.listUploads.mockImplementation((page = 1) =>
+            page === 1
+                ? Promise.resolve({ uploads: first, has_more: true })
+                : new Promise(() => {}),
+        );
+        renderPage();
+        await screen.findByText('Upload 0');
+        await userEvent.dblClick(screen.getByRole('button', { name: 'Показать ещё' }));
+        expect(api.listUploads.mock.calls.map((call) => call[0] ?? 1)).toEqual([1, 2]);
     });
 
     it('hides read and download on a withdrawn upload, even if the server still says readable', async () => {

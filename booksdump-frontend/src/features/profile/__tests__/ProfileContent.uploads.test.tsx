@@ -59,6 +59,10 @@ const access = vi.hoisted(() => ({
 vi.mock('@/features/uploads/uploadsAccess', () => ({
     useUploadsAccessFor: () => access.state,
 }));
+// Requests closed: these rows are the uploads' alone.
+vi.mock('@/features/requests/useRequestsAvailable', () => ({
+    useRequestsAccessFor: () => ({ available: false, known: true }),
+}));
 
 const Where: React.FC = () => <span data-testid="where">{useLocation().pathname}</span>;
 
