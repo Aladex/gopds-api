@@ -44,6 +44,8 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"gopds-api/internal/fb2image"
+
+	"github.com/google/uuid"
 )
 
 // ErrPreviewImageBaseInvalid is the typed refusal NewPreviewImageBase returns
@@ -83,19 +85,31 @@ var revisionPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 type PreviewImageBase struct {
 	bookID   int64
 	revision string
+	// upload and generation address an upload's pictures instead of a
+	// catalog book's (NewUploadPreviewImageBase); bookID is then zero.
+	upload     uuid.UUID
+	generation int64
+}
+
+// built reports a base made by one of the constructors.
+func (b PreviewImageBase) built() bool {
+	return b.bookID > 0 || (b.upload != uuid.Nil && b.generation > 0)
 }
 
 // String returns the absolute path prefix the base was built with, for tests
 // that need to ask the code (rather than hard-code) what shape an address
 // takes. The output is same-origin by construction.
 func (b PreviewImageBase) String() string {
-	return models.PreviewImageURL(b.bookID, b.revision, 0)
+	return b.URLFor(0)
 }
 
 // URLFor returns the address of one ordinal under this base. Ordinals come
 // from PreviewImages, never from the book; assembling the address here keeps
 // the format in one place.
 func (b PreviewImageBase) URLFor(ordinal int) string {
+	if b.upload != uuid.Nil {
+		return models.UploadPreviewImageURL(b.upload, b.generation, b.revision, ordinal)
+	}
 	return models.PreviewImageURL(b.bookID, b.revision, ordinal)
 }
 
@@ -142,6 +156,22 @@ func NewPreviewImageBase(bookID int64, revision string) (PreviewImageBase, error
 	// here and registering another is exactly how every picture in every
 	// preview came to point at an address nothing served.
 	return PreviewImageBase{bookID: bookID, revision: revision}, nil
+}
+
+// NewUploadPreviewImageBase builds the base of an upload's pictures: its
+// public id, the artifact generation and the revision, under the same
+// revision rules as a catalog book's.
+func NewUploadPreviewImageBase(publicID uuid.UUID, generation int64, revision string) (PreviewImageBase, error) {
+	if publicID == uuid.Nil {
+		return PreviewImageBase{}, fmt.Errorf("%w: no upload id", ErrPreviewImageBaseInvalid)
+	}
+	if generation <= 0 {
+		return PreviewImageBase{}, fmt.Errorf("%w: generation %d is not positive", ErrPreviewImageBaseInvalid, generation)
+	}
+	if !revisionPattern.MatchString(revision) || strings.Contains(revision, "..") {
+		return PreviewImageBase{}, fmt.Errorf("%w: revision %q", ErrPreviewImageBaseInvalid, revision)
+	}
+	return PreviewImageBase{upload: publicID, generation: generation, revision: revision}, nil
 }
 
 // PreviewImages is the set of pictures a portion is allowed to reference,
@@ -443,7 +473,7 @@ func BuildPreviewImages(
 	// would still produce "/N" out of it — real-looking addresses that
 	// route nowhere. Refuse before the loop touches a single binary, so
 	// the empty base cannot mint addresses even by accident.
-	if base.bookID == 0 {
+	if !base.built() {
 		return PreviewImageSet{}, fmt.Errorf("%w: base was not built through NewPreviewImageBase", ErrPreviewImageBaseInvalid)
 	}
 	ids := make([]string, 0, len(binaries))

@@ -335,6 +335,11 @@ func classifyPreviewError(err error) previewRefusal {
 	case errors.Is(err, services.ErrCacheUnavailable):
 		return previewRefusal{status: http.StatusServiceUnavailable, reason: "preview storage is unavailable", retryAfter: "60"}
 
+	// An upload preview over its owner's or everyone's cached bytes. The
+	// entries age out within hours; the reader may come back.
+	case errors.Is(err, services.ErrPreviewBusy):
+		return previewRefusal{status: http.StatusServiceUnavailable, reason: "preview_busy", retryAfter: "60"}
+
 	case errors.Is(err, services.ErrTooManyBuilds):
 		return previewRefusal{status: http.StatusTooManyRequests, reason: "too many previews are being built", retryAfter: "10"}
 	}

@@ -136,7 +136,7 @@ func TestUploadRoutesOnlyWhenEnabled(t *testing.T) {
 			AccessKeyID: s3test.AccessKey, SecretAccessKey: s3test.SecretKey, PathStyle: true, Prefix: "uploads/"}}
 	post := func(intake *api.UploadIntake) int {
 		route := gin.New()
-		setupUploadRoutes(route, intake)
+		setupUploadRoutes(route, intake, nil)
 		rec := httptest.NewRecorder()
 		route.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/uploads", strings.NewReader("x")))
 		return rec.Code
@@ -154,5 +154,41 @@ func TestUploadRoutesOnlyWhenEnabled(t *testing.T) {
 	}
 	if code := post(intake); code != http.StatusUnauthorized {
 		t.Fatalf("uploads on without a session: POST /api/uploads answered %d", code)
+	}
+}
+
+// uploadRoutes lists the registered routes of uploads and their moderation.
+func uploadRoutes(engine *gin.Engine) []string {
+	var out []string
+	for _, r := range engine.Routes() {
+		if strings.HasPrefix(r.Path, "/api/uploads") || strings.HasPrefix(r.Path, "/api/moderation/uploads") {
+			out = append(out, r.Method+" "+r.Path)
+		}
+	}
+	return out
+}
+
+// Off, not one uploader, reader or moderation route of uploads exists; on,
+// all sixteen do.
+func TestUploadRouteTableFollowsTheAudience(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := scanfixture.ScratchDB(t)
+	s3 := s3test.New(t)
+	uploads := config.UploadsConfig{Audience: config.UploadsAudienceOff, MaxUploadBytes: 1 << 20,
+		IntakeDir: t.TempDir(), IntakeReadTimeout: time.Second,
+		Storage: config.UploadStorageConfig{Endpoint: s3.URL, Region: s3test.Region, Bucket: s3test.Bucket,
+			AccessKeyID: s3test.AccessKey, SecretAccessKey: s3test.SecretKey, PathStyle: true, Prefix: "uploads/"}}
+	for _, audience := range []string{config.UploadsAudienceOff, config.UploadsAudienceModerators,
+		config.UploadsAudienceEveryone} {
+		uploads.Audience = audience
+		engine := gin.New()
+		setupUploadRoutes(engine, newUploadIntake(db, &uploads), newUploadsAPI(db, &uploads, nil))
+		want := 16
+		if audience == config.UploadsAudienceOff {
+			want = 0
+		}
+		if got := uploadRoutes(engine); len(got) != want {
+			t.Errorf("%s: %d upload routes %v, want %d", audience, len(got), got, want)
+		}
 	}
 }

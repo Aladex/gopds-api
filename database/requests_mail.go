@@ -91,6 +91,31 @@ func ClaimRequestMail(ctx context.Context, db *pg.DB, owner string, opts LeaseCl
 // the owner in the same row update, so the owner check alone decides.
 func RenewRequestMailLeases(ctx context.Context, db pg.DBI, owner string, ids []int64,
 	lease time.Duration) (map[int64]bool, error) {
+	return renewMailLeases(ctx, db, renewRequestMailSQL, "request", owner, ids, lease)
+}
+
+// The lease renewal of each outbox; renewMailLeases runs either.
+const (
+	renewRequestMailSQL = `
+		WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at)
+		UPDATE book_request_mail m
+		SET lease_expires_at = c.at + ?2 * interval '1 microsecond'
+		FROM clock c
+		WHERE m.id IN (?0) AND m.lease_owner = ?1::uuid AND m.sent_at IS NULL
+		RETURNING m.id`
+	renewUploadMailSQL = `
+		WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at)
+		UPDATE book_upload_mail m
+		SET lease_expires_at = c.at + ?2 * interval '1 microsecond'
+		FROM clock c
+		WHERE m.id IN (?0) AND m.lease_owner = ?1::uuid AND m.sent_at IS NULL
+		RETURNING m.id`
+)
+
+// renewMailLeases extends the owner's leases on the unsent rows among ids of
+// one outbox (query) and returns the ids it still holds.
+func renewMailLeases(ctx context.Context, db pg.DBI, query, outbox, owner string, ids []int64,
+	lease time.Duration) (map[int64]bool, error) {
 	if !validOwner(owner) {
 		return nil, ErrInvalidLeaseOwner
 	}
@@ -102,14 +127,8 @@ func RenewRequestMailLeases(ctx context.Context, db pg.DBI, owner string, ids []
 		return held, nil
 	}
 	var renewed []int64
-	if _, err := db.QueryContext(ctx, &renewed, `
-		WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at)
-		UPDATE book_request_mail m
-		SET lease_expires_at = c.at + ?2 * interval '1 microsecond'
-		FROM clock c
-		WHERE m.id IN (?0) AND m.lease_owner = ?1::uuid AND m.sent_at IS NULL
-		RETURNING m.id`, pg.In(ids), owner, micros(lease)); err != nil {
-		return nil, fmt.Errorf("renewing request mail leases: %w", err)
+	if _, err := db.QueryContext(ctx, &renewed, query, pg.In(ids), owner, micros(lease)); err != nil {
+		return nil, fmt.Errorf("renewing %s mail leases: %w", outbox, err)
 	}
 	for _, id := range renewed {
 		held[id] = true

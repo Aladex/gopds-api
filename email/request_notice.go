@@ -74,7 +74,7 @@ type noticeLanguageParts struct {
 // names the book, so a reader sees which request it is about before opening
 // it.
 var requestWordings = map[string]noticeLanguageParts{
-	LanguageRU: {openBook: "Открыть книгу", myRequests: "Мои заявки", thanks: "С уважением, команда %s",
+	LanguageRU: {openBook: openBookRU, myRequests: "Мои заявки", thanks: thanksRU,
 		linkFallback: linkFallbackRU, kinds: map[string]noticeWording{
 			KindRequestAppeared: {subject: "Книга появилась: %[1]s", title: "Книга, которую вы ждали, появилась",
 				message: "Теперь в библиотеке: %[2]s.",
@@ -86,7 +86,7 @@ var requestWordings = map[string]noticeLanguageParts{
 				message: "Модератор снял вашу заявку на %[2]s.",
 				footer:  "Вы получили это письмо, потому что оставили эту заявку на %[3]s.", mine: true},
 		}},
-	LanguageEN: {openBook: "Open the book", myRequests: "My requests", thanks: "Best regards, the %s team",
+	LanguageEN: {openBook: openBookEN, myRequests: "My requests", thanks: thanksEN,
 		linkFallback: linkFallbackEN, kinds: map[string]noticeWording{
 			KindRequestAppeared: {subject: "Your book is here: %[1]s", title: "The book you were waiting for is here",
 				message: "Now in the library: %[2]s.",

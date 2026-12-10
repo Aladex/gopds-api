@@ -58,10 +58,13 @@ func initializePreviewService() *services.PreviewService {
 		logging.Infof("Preview Redis connection established (%s, DB %d)",
 			cfg.GetPreviewRedisAddress(), cfg.Preview.Redis.DB)
 	}
-	return services.NewPreviewServiceFromConfig(
+	svc := services.NewPreviewServiceFromConfig(
 		&cfg.Preview,
 		services.NewCatalogBookRepo(),
 		services.NewZipArchiveLoader(cfg.App.FilesPath),
 		services.NewRedisPreviewCache(previewRedis),
 	)
+	// Upload previews are charged to a budget kept beside their entries.
+	svc.SetUploadBudget(services.NewUploadPreviewBudget(previewRedis))
+	return svc
 }

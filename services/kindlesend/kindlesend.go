@@ -53,10 +53,21 @@ const (
 	Admission   = 16
 )
 
-// Key is one reader asking for one book.
+// Key is one reader asking for one book: a catalog book by BookID, or an
+// upload by UploadID, its record id. The other is zero, so an upload never
+// shares a key with a catalog book of the same number.
 type Key struct {
-	UserID int64
-	BookID int64
+	UserID   int64
+	BookID   int64
+	UploadID int64
+}
+
+// label names the book of a key in the log.
+func (k Key) label() string {
+	if k.UploadID != 0 {
+		return fmt.Sprintf("upload_id=%d", k.UploadID)
+	}
+	return fmt.Sprintf("book_id=%d", k.BookID)
 }
 
 // Queue remembers which sends are under way, admits new ones up to its
@@ -235,6 +246,11 @@ type Check func() string
 
 // BookError names what went wrong getting the book ready.
 func BookError(bookID int64, err error) string {
+	return bookCode(fmt.Sprintf("book_id=%d", bookID), err)
+}
+
+// bookCode is BookError for a book named by label.
+func bookCode(label string, err error) string {
 	switch {
 	case errors.Is(err, pg.ErrNoRows), errors.Is(err, ErrBookFileMissing):
 		return CodeNotFound
@@ -245,7 +261,7 @@ func BookError(bookID int64, err error) string {
 		// failure, and not logged as one.
 		return CodeBusy
 	default:
-		logging.Errorf("Send to Kindle: conversion failed: book_id=%d err=%v", bookID, err)
+		logging.Errorf("Send to Kindle: conversion failed: %s err=%v", label, err)
 		return CodeConversionFailed
 	}
 }
@@ -265,22 +281,56 @@ func (s *Sender) Run(userID, bookID int64, check Check, done <-chan struct{}) (c
 // conversion — itself a wait — right before the mail goes, which cannot be
 // taken back. nil skips it, as the site's sends do.
 func (s *Sender) RunGuarded(userID, bookID int64, check, beforeMail Check, done <-chan struct{}) (code string) {
+	return s.run(userID, Key{UserID: userID, BookID: bookID}, s.catalogBook(bookID), check, beforeMail, done)
+}
+
+// RunBook is RunGuarded for a book that is not in the catalog: an upload's
+// stored EPUB, which load reads once the send holds its slot, as a catalog
+// book is converted only then. key names the book in the log; the caller has
+// admitted it to the queue, and leaves it after.
+func (s *Sender) RunBook(userID int64, key Key, load func() (Book, error), check, beforeMail Check,
+	done <-chan struct{}) (code string) {
+	return s.run(userID, key, func() (Book, string) {
+		book, err := load()
+		if err != nil {
+			return Book{}, bookCode(key.label(), err)
+		}
+		return book, ""
+	}, check, beforeMail, done)
+}
+
+// bookSource gets a book ready to mail, or says with a code why not.
+type bookSource func() (Book, string)
+
+// catalogBook is the catalog book bookID through s.Book.
+func (s *Sender) catalogBook(bookID int64) bookSource {
+	return func() (Book, string) {
+		book, err := s.Book(bookID)
+		if err != nil {
+			return Book{}, BookError(bookID, err)
+		}
+		return book, ""
+	}
+}
+
+func (s *Sender) run(userID int64, key Key, book bookSource, check, beforeMail Check,
+	done <-chan struct{}) (code string) {
 	started := time.Now()
 	size := 0
 	code = CodeSendFailed
 	defer func() {
 		if r := recover(); r != nil {
-			logging.Errorf("Send to Kindle: panic: user_id=%d book_id=%d: %v", userID, bookID, r)
+			logging.Errorf("Send to Kindle: panic: user_id=%d %s: %v", userID, key.label(), r)
 			code = CodeConversionFailed
 		}
 		outcome := code
 		if outcome == "" {
 			outcome = outcomeSent
 		}
-		logging.Infof("Send to Kindle: user_id=%d book_id=%d bytes=%d outcome=%s elapsed=%s",
-			userID, bookID, size, outcome, time.Since(started).Round(time.Millisecond))
+		logging.Infof("Send to Kindle: user_id=%d %s bytes=%d outcome=%s elapsed=%s",
+			userID, key.label(), size, outcome, time.Since(started).Round(time.Millisecond))
 	}()
-	code = s.send(userID, bookID, check, beforeMail, done, &size)
+	code = s.send(userID, key, book, check, beforeMail, done, &size)
 	return code
 }
 
@@ -288,10 +338,11 @@ func (s *Sender) RunGuarded(userID, bookID int64, check, beforeMail Check, done 
 // message, a code otherwise, OutcomeDropped when done closed while the
 // request waited. size is filled in once the book is converted.
 func (s *Sender) Send(userID, bookID int64, check Check, done <-chan struct{}, size *int) string {
-	return s.send(userID, bookID, check, nil, done, size)
+	return s.send(userID, Key{UserID: userID, BookID: bookID}, s.catalogBook(bookID), check, nil, done, size)
 }
 
-func (s *Sender) send(userID, bookID int64, check, beforeMail Check, done <-chan struct{}, size *int) string {
+func (s *Sender) send(userID int64, key Key, source bookSource, check, beforeMail Check, done <-chan struct{},
+	size *int) string {
 	if code := check(); code != "" {
 		return code
 	}
@@ -318,9 +369,9 @@ func (s *Sender) send(userID, bookID int64, check, beforeMail Check, done <-chan
 		return code
 	}
 
-	book, err := s.Book(bookID)
-	if err != nil {
-		return BookError(bookID, err)
+	book, code := source()
+	if code != "" {
+		return code
 	}
 	*size = len(book.Data)
 	if beforeMail != nil {
@@ -341,8 +392,8 @@ func (s *Sender) send(userID, bookID int64, check, beforeMail Check, done <-chan
 		}
 		// The class only: what the server said may echo either address, and
 		// the addresses are the reader's.
-		logging.Errorf("Send to Kindle: the relay refused: user_id=%d book_id=%d %s",
-			userID, bookID, email.FailureClass(err))
+		logging.Errorf("Send to Kindle: the relay refused: user_id=%d %s %s",
+			userID, key.label(), email.FailureClass(err))
 		logging.Debugf("Send to Kindle: refused from=%s to=%s: %v", sender, target.Email, err)
 		return CodeSendFailed
 	}

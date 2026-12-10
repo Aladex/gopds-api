@@ -12,6 +12,8 @@ import (
 	"gopds-api/internal/objectstore"
 	"gopds-api/internal/uploadstore"
 	"gopds-api/logging"
+	"gopds-api/services/kindlesend"
+	"gopds-api/services/uploadmail"
 
 	"github.com/go-pg/pg/v10"
 )
@@ -183,4 +185,31 @@ func newUploadIntake(db *pg.DB, uploads *config.UploadsConfig) *api.UploadIntake
 		return nil
 	}
 	return api.NewUploadIntake(db, store, uploads)
+}
+
+// newUploadsAPI is the uploader's and the moderators' routes when uploads
+// are on; off, or without the uploads key, it is nil. It reads the store and
+// never writes it; it reads books through preview and mails Kindle sends
+// through the shared queue.
+func newUploadsAPI(db *pg.DB, uploads *config.UploadsConfig, preview api.UploadPreviewService) *api.UploadsAPI {
+	if !uploads.Enabled() {
+		return nil
+	}
+	store, err := newUploadsReader(&uploads.Storage)
+	if err != nil {
+		logging.Errorf("Upload routes are off: %v", err)
+		return nil
+	}
+	return api.NewUploadsAPI(db, store, uploads, kindlesend.Default(), preview)
+}
+
+// startUploadMailer sends the upload decision mails while uploads are on,
+// started like the request mailer; the returned stop waits for its run.
+func startUploadMailer(db *pg.DB, uploads *config.UploadsConfig, projectURL string) (stop func()) {
+	if !uploads.Enabled() {
+		return func() {}
+	}
+	m := uploadmail.New(db, uploads, projectURL)
+	m.Start(context.Background())
+	return m.Stop
 }

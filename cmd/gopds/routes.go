@@ -251,10 +251,18 @@ func setupTelegramApiRoutes(group *gin.RouterGroup) {
 }
 
 // setupUploadRoutes serves user uploads behind the session when intake is
-// built, that is, when uploads are on.
-func setupUploadRoutes(route *gin.Engine, intake *api.UploadIntake) {
+// built, that is, when uploads are on: intake, and with uploads the
+// uploader's routes and, behind the moderator right, the moderators'.
+func setupUploadRoutes(route *gin.Engine, intake *api.UploadIntake, uploads *api.UploadsAPI) {
 	if intake == nil {
 		return
 	}
-	api.SetupUploadRoutes(route.Group("/api/uploads", middlewares.AuthMiddleware()), intake)
+	group := route.Group("/api/uploads", middlewares.AuthMiddleware())
+	api.SetupUploadRoutes(group, intake)
+	if uploads == nil {
+		return
+	}
+	api.SetupUploadOwnerRoutes(group, uploads)
+	api.SetupUploadModerationRoutes(route.Group("/api/moderation/uploads", middlewares.AuthMiddleware(),
+		middlewares.ModeratorMiddleware()), uploads)
 }

@@ -3,6 +3,8 @@ package models
 import (
 	"fmt"
 	"net/url"
+
+	"github.com/google/uuid"
 )
 
 // PreviewManifestResponse is the JSON document returned by the preview endpoint.
@@ -57,4 +59,25 @@ const (
 // HTML and asking the registered router for it.
 func PreviewImageURL(bookID int64, revision string, ordinal int) string {
 	return fmt.Sprintf(previewImageURLFormat, bookID, ordinal, url.QueryEscape(revision))
+}
+
+// An upload's pictures are addressed under the uploads group, by the
+// upload's public id, and carry the artifact generation beside the
+// revision: no catalog address can name an upload, and a picture of one
+// generation is never served for another.
+const (
+	// UploadPreviewImageRoutePattern is the gin pattern, relative to the
+	// uploads group, under which an upload's prepared pictures are served.
+	UploadPreviewImageRoutePattern = "/:id/preview/image/:n"
+
+	// uploadPreviewImageURLFormat is the same address as a printable string:
+	// {uploads group}/{upload}/preview/image/{ordinal}?revision={revision}&g={generation}.
+	uploadPreviewImageURLFormat = "/api/uploads/%s/preview/image/%d?revision=%s&g=%d"
+)
+
+// UploadPreviewImageURL is the address an upload's rendered HTML points a
+// picture at; it resolves to UploadPreviewImageRoutePattern under the
+// uploads group.
+func UploadPreviewImageURL(publicID uuid.UUID, generation int64, revision string, ordinal int) string {
+	return fmt.Sprintf(uploadPreviewImageURLFormat, publicID, ordinal, url.QueryEscape(revision), generation)
 }

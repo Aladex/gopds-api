@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"gopds-api/models"
 
@@ -92,4 +94,66 @@ func FailUploadMail(ctx context.Context, db pg.DBI, id int64, owner string, f Le
 		return false, ErrLeaseLost
 	}
 	return exhausted[0], nil
+}
+
+// RenewUploadMailLeases extends the owner's leases on the unsent rows among
+// ids to lease from now and returns the ids it still holds, as
+// RenewRequestMailLeases does for the request outbox: the mailer renews a
+// row past the longest send right before sending it.
+func RenewUploadMailLeases(ctx context.Context, db pg.DBI, owner string, ids []int64,
+	lease time.Duration) (map[int64]bool, error) {
+	return renewMailLeases(ctx, db, renewUploadMailSQL, "upload", owner, ids, lease)
+}
+
+// UploadMailContext is what the mailer re-reads before sending one row: the
+// uploader, the upload as it is now, and whether the mail still applies.
+type UploadMailContext struct {
+	Email         string
+	InterfaceLang string
+	Upload        *models.Upload
+	// Applies is false when the upload left the decided status, has no
+	// uploader (the account was deleted), or the uploader is inactive.
+	Applies bool
+}
+
+// uploadStatusOfMail is the status an upload mail kind reports.
+var uploadStatusOfMail = map[models.UploadMailKind]models.UploadStatus{
+	models.UploadMailApproved:  models.UploadApproved,
+	models.UploadMailRejected:  models.UploadRejected,
+	models.UploadMailDuplicate: models.UploadDuplicate,
+}
+
+// GetUploadMailContext reads one outbox row's upload and uploader. An
+// upload without an uploader is a context that does not apply.
+func GetUploadMailContext(ctx context.Context, db pg.DBI, m *models.UploadMail) (*UploadMailContext, error) {
+	want, ok := uploadStatusOfMail[m.Kind]
+	if !ok {
+		return &UploadMailContext{}, nil
+	}
+	up := &models.Upload{}
+	if err := db.ModelContext(ctx, up).Where("id = ?", m.UploadID).Select(); errors.Is(err, pg.ErrNoRows) {
+		return &UploadMailContext{}, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("reading an upload mail's upload: %w", err)
+	}
+	out := &UploadMailContext{Upload: up}
+	if up.UploaderID == nil || up.Status != want {
+		return out, nil
+	}
+	var user struct {
+		Email         string `pg:"email"`
+		InterfaceLang string `pg:"interface_lang"`
+		Active        bool   `pg:"active"`
+	}
+	_, err := db.QueryOneContext(ctx, &user, `SELECT email, coalesce(interface_lang, '') AS interface_lang,
+		coalesce(active, false) AS active FROM auth_user WHERE id = ?`, *up.UploaderID)
+	if errors.Is(err, pg.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading an upload mail's uploader: %w", err)
+	}
+	out.Email, out.InterfaceLang = user.Email, user.InterfaceLang
+	out.Applies = user.Active && (want == models.UploadRejected || up.CatalogBookID != nil)
+	return out, nil
 }

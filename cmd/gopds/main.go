@@ -109,6 +109,7 @@ func run() (code int) {
 	// they run before it.
 	defer startRequestMatcher(db, &cfg.Requests)()
 	defer startRequestMailer(db, &cfg.Requests, cfg.ProjectURL)()
+	defer startUploadMailer(db, &cfg.Uploads, cfg.ProjectURL)()
 
 	// One search service for every adapter, built on the same pool the
 	// package-global database helpers use.
@@ -154,7 +155,7 @@ func run() (code int) {
 	route := gin.New()
 	setupMiddleware(route)
 	setupRoutes(route, cfg.Donate, searchService, db, cfg.Authors)
-	setupUploadRoutes(route, newUploadIntake(db, &cfg.Uploads))
+	setupUploadRoutes(route, newUploadIntake(db, &cfg.Uploads), newUploadsAPI(db, &cfg.Uploads, previewService))
 
 	return serveUntilShutdown(route)
 }

@@ -198,6 +198,30 @@ type PreviewService struct {
 
 	sf  singleflight.Group
 	sem chan struct{}
+
+	// uploadBudget charges the bytes an upload preview caches to its owner
+	// and to all uploads; nil refuses every upload build (fail closed).
+	uploadBudget previewBudget
+}
+
+// previewSubject is what one build is about: the catalog book or the upload
+// artifact behind the bytes, where its entry lives, how its pictures are
+// addressed, and what it may spend. Every entry point resolves and
+// authorizes the reader first and only then builds a subject.
+type previewSubject struct {
+	// cacheKey is the entry's base key; revision ties it to the render.
+	cacheKey string
+	revision string
+	// load reads the FB2, at most max bytes.
+	load func(ctx context.Context, max int64) ([]byte, error)
+	// imageBase addresses the pictures under the revision.
+	imageBase   func(revision string) (converter.PreviewImageBase, error)
+	chunkPolicy converter.PreviewPolicy
+	// maxPreparedImageBytes bounds the prepared pictures in all.
+	maxPreparedImageBytes int
+	ttl                   time.Duration
+	// charge, when set, admits the cached bytes before anything is cached.
+	charge func(ctx context.Context, bytes int64) error
 }
 
 // Default output budgets. Phase 0 measured only the input side; the output
@@ -354,7 +378,30 @@ func buildRevision(md5, renderVersion string, imagePolicy converter.PreviewImage
 // revision computes the revision for one book under the service's current
 // render version and image policy.
 func (s *PreviewService) revision(book *models.Book) string {
-	return buildRevision(book.MD5, s.renderVersion, s.imagePolicy)
+	return s.revisionOf(book.MD5)
+}
+
+// revisionOf is the revision of content fingerprinted by fingerprint.
+func (s *PreviewService) revisionOf(fingerprint string) string {
+	return buildRevision(fingerprint, s.renderVersion, s.imagePolicy)
+}
+
+// catalogSubject is the build of a resolved catalog book.
+func (s *PreviewService) catalogSubject(book *models.Book) *previewSubject {
+	revision := s.revision(book)
+	return &previewSubject{
+		cacheKey: buildCacheKey(book.ID, book.MD5, revision),
+		revision: revision,
+		load: func(ctx context.Context, maxBytes int64) ([]byte, error) {
+			return s.loader.Load(ctx, book.Path, book.FileName, maxBytes)
+		},
+		imageBase: func(revision string) (converter.PreviewImageBase, error) {
+			return converter.NewPreviewImageBase(book.ID, revision)
+		},
+		chunkPolicy:           s.chunkPolicy,
+		maxPreparedImageBytes: s.limits.MaxPreparedImageBytes,
+		ttl:                   s.ttl,
+	}
 }
 
 // Load is the single entry point. It resolves the book, checks visibility
@@ -410,17 +457,21 @@ func (s *PreviewService) Chunk(ctx context.Context, bookID int64, isSuperUser bo
 	if err != nil {
 		return nil, err
 	}
+	return s.chunk(ctx, s.catalogSubject(book), revision, index)
+}
+
+// chunk is Chunk of a resolved subject.
+func (s *PreviewService) chunk(ctx context.Context, subj *previewSubject, revision string, index int) ([]byte, error) {
 	if index < 0 {
 		return nil, fmt.Errorf("%w: index %d", ErrChunkNotFound, index)
 	}
-	current := s.revision(book)
-	if revision != current {
-		return nil, fmt.Errorf("%w: asked for %q, current is %q", ErrRevisionStale, revision, current)
+	if revision != subj.revision {
+		return nil, fmt.Errorf("%w: asked for %q, current is %q", ErrRevisionStale, revision, subj.revision)
 	}
 	if perr := s.cache.Ping(ctx); perr != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCacheUnavailable, perr)
 	}
-	data, cerr := s.cache.GetChunk(ctx, buildCacheKey(book.ID, book.MD5, current), index)
+	data, cerr := s.cache.GetChunk(ctx, subj.cacheKey, index)
 	if errors.Is(cerr, ErrCacheMiss) {
 		return nil, fmt.Errorf("%w: index %d", ErrChunkNotFound, index)
 	}
@@ -440,17 +491,23 @@ func (s *PreviewService) Image(
 	if err != nil {
 		return nil, "", err
 	}
+	return s.image(ctx, s.catalogSubject(book), revision, ordinal)
+}
+
+// image is Image of a resolved subject.
+func (s *PreviewService) image(
+	ctx context.Context, subj *previewSubject, revision string, ordinal int,
+) (payload []byte, mime string, err error) {
 	if ordinal < 0 {
 		return nil, "", fmt.Errorf("%w: ordinal %d", ErrImageNotFound, ordinal)
 	}
-	current := s.revision(book)
-	if revision != current {
-		return nil, "", fmt.Errorf("%w: asked for %q, current is %q", ErrRevisionStale, revision, current)
+	if revision != subj.revision {
+		return nil, "", fmt.Errorf("%w: asked for %q, current is %q", ErrRevisionStale, revision, subj.revision)
 	}
 	if perr := s.cache.Ping(ctx); perr != nil {
 		return nil, "", fmt.Errorf("%w: %v", ErrCacheUnavailable, perr)
 	}
-	data, contentType, cerr := s.cache.GetImage(ctx, buildCacheKey(book.ID, book.MD5, current), ordinal)
+	data, contentType, cerr := s.cache.GetImage(ctx, subj.cacheKey, ordinal)
 	if errors.Is(cerr, ErrCacheMiss) {
 		return nil, "", fmt.Errorf("%w: ordinal %d", ErrImageNotFound, ordinal)
 	}
@@ -465,12 +522,17 @@ func (s *PreviewService) Load(ctx context.Context, bookID int64, isSuperUser boo
 	if err != nil {
 		return nil, err
 	}
+	return s.load(ctx, s.catalogSubject(book))
+}
 
+// load is Load of a resolved subject: a cached entry, or a singleflighted
+// cold build.
+func (s *PreviewService) load(ctx context.Context, subj *previewSubject) ([]byte, error) {
 	if perr := s.cache.Ping(ctx); perr != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCacheUnavailable, perr)
 	}
 
-	key := buildCacheKey(book.ID, book.MD5, s.revision(book))
+	key := subj.cacheKey
 
 	// Cache hit: manifest AND first chunk.
 	if manifest, hit, cerr := s.cachedEntry(ctx, key); cerr != nil {
@@ -506,7 +568,7 @@ func (s *PreviewService) Load(ctx context.Context, bookID int64, isSuperUser boo
 			return manifest, nil
 		}
 
-		return s.buildAndCache(buildCtx, key, book)
+		return s.buildAndCache(buildCtx, subj)
 	})
 
 	select {
@@ -553,7 +615,8 @@ func (s *PreviewService) cachedEntry(ctx context.Context, key string) (manifest 
 // the caller passes a child of the service context carrying the cold-build
 // timeout, so the build survives request cancellation but not a hung
 // dependency or a service stop.
-func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, book *models.Book) ([]byte, error) {
+func (s *PreviewService) buildAndCache(buildCtx context.Context, subj *previewSubject) ([]byte, error) {
+	key := subj.cacheKey
 	// Non-blocking semaphore: if the ceiling is reached, refuse rather
 	// than queue. Every waiter for this key gets ErrTooManyBuilds through
 	// singleflight — they do not wait.
@@ -564,7 +627,61 @@ func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, boo
 		return nil, fmt.Errorf("%w: key %s", ErrTooManyBuilds, key)
 	}
 
-	data, err := s.loader.Load(buildCtx, book.Path, book.FileName, int64(s.limits.MaxFB2Bytes))
+	doc, err := s.parseSubject(buildCtx, subj)
+	if err != nil {
+		return nil, err
+	}
+
+	// The cold-build pipeline: the revision ties everything below together,
+	// so it is computed once and shared by the image base, the manifest, and
+	// (through the caller) the cache key.
+	revision := subj.revision
+	base, err := subj.imageBase(revision)
+	if err != nil {
+		return nil, fmt.Errorf("preview: image base: %w", err)
+	}
+	// Only the binaries the document actually references reach preparation.
+	// An unreferenced one — the cover among them, see converter.UsedBinaries —
+	// would burn the decode, occupy memory, cache and a manifest slot, and
+	// could push the build over the total budget although no markup points
+	// at it.
+	imageSet, err := converter.BuildPreviewImages(buildCtx, converter.UsedBinaries(doc), base, s.imagePolicy,
+		subj.maxPreparedImageBytes)
+	if err != nil {
+		// The total-weight gate fires inside the build, between one prepare
+		// and the next, so the refusal also proves the work stopped early.
+		if errors.Is(err, converter.ErrPreviewImagesTotalTooLarge) {
+			return nil, fmt.Errorf("%w: %w", ErrPreparedImagesTooLarge, err)
+		}
+		return nil, fmt.Errorf("preview: build images: %w", err)
+	}
+	// Refusals (imageSet.Refusals) are NOT build errors: a picture that
+	// cannot be shown stays a placeholder in the HTML and the book opens.
+	// Only a failed cache write below refuses the build.
+	prepared := imageSet.Images()
+
+	projection := imageSet.Projection()
+
+	chunks, err := converter.ChunkPreview(buildCtx, doc, projection, subj.chunkPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("preview: chunk: %w", err)
+	}
+
+	rendered, renderedTotal, err := renderPreviewChunks(buildCtx, chunks, projection, subj.chunkPolicy)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := chargeSubject(buildCtx, subj, renderedTotal, prepared); err != nil {
+		return nil, err
+	}
+
+	return s.writeEntry(buildCtx, subj, chunks, rendered, prepared)
+}
+
+// parseSubject loads the subject's FB2 and parses it under the gates.
+func (s *PreviewService) parseSubject(buildCtx context.Context, subj *previewSubject) (*converter.FB2Document, error) {
+	data, err := subj.load(buildCtx, int64(s.limits.MaxFB2Bytes))
 	if err != nil {
 		return nil, fmt.Errorf("preview: load archive: %w", err)
 	}
@@ -598,53 +715,24 @@ func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, boo
 		}
 		return nil, fmt.Errorf("preview: parse for gate check: %w", perr)
 	}
+	return doc, nil
+}
 
-	// The cold-build pipeline: the revision ties everything below together,
-	// so it is computed once and shared by the image base, the manifest, and
-	// (through the caller) the cache key.
-	revision := s.revision(book)
-	base, err := converter.NewPreviewImageBase(book.ID, revision)
-	if err != nil {
-		return nil, fmt.Errorf("preview: image base: %w", err)
-	}
-	// Only the binaries the document actually references reach preparation.
-	// An unreferenced one — the cover among them, see converter.UsedBinaries —
-	// would burn the decode, occupy memory, cache and a manifest slot, and
-	// could push the build over the total budget although no markup points
-	// at it.
-	imageSet, err := converter.BuildPreviewImages(buildCtx, converter.UsedBinaries(doc), base, s.imagePolicy, s.limits.MaxPreparedImageBytes)
-	if err != nil {
-		// The total-weight gate fires inside the build, between one prepare
-		// and the next, so the refusal also proves the work stopped early.
-		if errors.Is(err, converter.ErrPreviewImagesTotalTooLarge) {
-			return nil, fmt.Errorf("%w: %w", ErrPreparedImagesTooLarge, err)
-		}
-		return nil, fmt.Errorf("preview: build images: %w", err)
-	}
-	// Refusals (imageSet.Refusals) are NOT build errors: a picture that
-	// cannot be shown stays a placeholder in the HTML and the book opens.
-	// Only a failed cache write below refuses the build.
-	prepared := imageSet.Images()
-
-	projection := imageSet.Projection()
-
-	chunks, err := converter.ChunkPreview(buildCtx, doc, projection, s.chunkPolicy)
-	if err != nil {
-		return nil, fmt.Errorf("preview: chunk: %w", err)
-	}
-
-	rendered := make([][]byte, len(chunks))
-	renderedTotal := 0
+// renderPreviewChunks renders every portion and holds the rendered total to
+// the policy's ceiling.
+func renderPreviewChunks(buildCtx context.Context, chunks []*converter.PreviewChunk, projection converter.PreviewImages,
+	policy converter.PreviewPolicy) (rendered [][]byte, renderedTotal int, err error) {
+	rendered = make([][]byte, len(chunks))
 	for i, chunk := range chunks {
 		// Check between renders: a timeout that fired during the parse
 		// or an earlier render must not let the build keep rendering and
 		// eventually publish a manifest past its deadline.
 		if cerr := buildCtx.Err(); cerr != nil {
-			return nil, fmt.Errorf("preview: render canceled at chunk %d: %w", i, cerr)
+			return nil, 0, fmt.Errorf("preview: render canceled at chunk %d: %w", i, cerr)
 		}
-		html, rerr := converter.RenderChunkHTML(chunk, projection, s.chunkPolicy)
+		html, rerr := converter.RenderChunkHTML(chunk, projection, policy)
 		if rerr != nil {
-			return nil, fmt.Errorf("preview: render chunk %d: %w", chunk.Index, rerr)
+			return nil, 0, fmt.Errorf("preview: render chunk %d: %w", chunk.Index, rerr)
 		}
 		rendered[i] = []byte(html)
 
@@ -658,12 +746,33 @@ func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, boo
 		// packing can be under the truth. Here nothing is estimated — this is
 		// the HTML that would be stored and served.
 		renderedTotal += len(html)
-		if renderedTotal > s.chunkPolicy.MaxTotalBytes {
-			return nil, fmt.Errorf("%w: %d rendered bytes over the %d total ceiling",
-				converter.ErrPreviewBookTooLarge, renderedTotal, s.chunkPolicy.MaxTotalBytes)
+		if renderedTotal > policy.MaxTotalBytes {
+			return nil, 0, fmt.Errorf("%w: %d rendered bytes over the %d total ceiling",
+				converter.ErrPreviewBookTooLarge, renderedTotal, policy.MaxTotalBytes)
 		}
 	}
 
+	return rendered, renderedTotal, nil
+}
+
+// chargeSubject admits, for a charged subject, what the build is about to
+// cache before the first write: a refused build leaves nothing behind.
+func chargeSubject(buildCtx context.Context, subj *previewSubject, renderedTotal int,
+	prepared []converter.PreparedPreviewImage) error {
+	if subj.charge == nil {
+		return nil
+	}
+	cached := int64(renderedTotal)
+	for _, img := range prepared {
+		cached += int64(len(img.Payload))
+	}
+	return subj.charge(buildCtx, cached)
+}
+
+// writeEntry caches the portions, then the pictures, then the manifest.
+func (s *PreviewService) writeEntry(buildCtx context.Context, subj *previewSubject, chunks []*converter.PreviewChunk,
+	rendered [][]byte, prepared []converter.PreparedPreviewImage) ([]byte, error) {
+	key, revision := subj.cacheKey, subj.revision
 	// The write order is the phase-3 invariant, not a style: every chunk,
 	// then every prepared image, and only then the manifest. The manifest is
 	// the promise that every <img> in the cached HTML has a prepared resource
@@ -680,7 +789,7 @@ func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, boo
 		if cerr := buildCtx.Err(); cerr != nil {
 			return nil, fmt.Errorf("preview: cache canceled at chunk %d: %w", i, cerr)
 		}
-		if werr := s.cache.PutChunk(buildCtx, key, i, html, s.ttl); werr != nil {
+		if werr := s.cache.PutChunk(buildCtx, key, i, html, subj.ttl); werr != nil {
 			return nil, fmt.Errorf("preview: cache chunk %d: %w", i, werr)
 		}
 	}
@@ -688,7 +797,7 @@ func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, boo
 		if cerr := buildCtx.Err(); cerr != nil {
 			return nil, fmt.Errorf("preview: cache canceled at image %d: %w", img.Ordinal, cerr)
 		}
-		if werr := s.cache.PutImage(buildCtx, key, img.Ordinal, img.Payload, img.MIME, s.ttl); werr != nil {
+		if werr := s.cache.PutImage(buildCtx, key, img.Ordinal, img.Payload, img.MIME, subj.ttl); werr != nil {
 			return nil, fmt.Errorf("preview: cache image %d: %w", img.Ordinal, werr)
 		}
 	}
@@ -718,7 +827,7 @@ func (s *PreviewService) buildAndCache(buildCtx context.Context, key string, boo
 	if cerr := buildCtx.Err(); cerr != nil {
 		return nil, fmt.Errorf("preview: manifest write canceled: %w", cerr)
 	}
-	if err := s.cache.PutManifest(buildCtx, key, manifestJSON, s.ttl); err != nil {
+	if err := s.cache.PutManifest(buildCtx, key, manifestJSON, subj.ttl); err != nil {
 		return nil, fmt.Errorf("preview: cache manifest: %w", err)
 	}
 
