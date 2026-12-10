@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -105,10 +106,15 @@ func TestStartupGivesUpALockHeldPastItsDeadline(t *testing.T) {
 
 	started := time.Now()
 	_, err = migrateSchemaOnStartup(ctx, db, sqlFS(files), true)
+	// The deadline ends the start either in a backoff, with the last lock
+	// error, or inside the next attempt, with that attempt's deadline error
+	// (TestLockRetriesEndOnTheDeadline pins each branch).
 	var failed *migrate.FileError
-	require.ErrorAs(t, err, &failed)
-	assert.Equal(t, "55P03", sqlStateOf(err))
-	assert.Greater(t, retries, 1, "it retried")
+	var netErr net.Error
+	lockErr := errors.As(err, &failed) && sqlStateOf(err) == "55P03"
+	deadlineErr := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
+	assert.True(t, lockErr || deadlineErr, "the start ended with %v", err)
+	assert.GreaterOrEqual(t, retries, 1, "it retried")
 	assert.Less(t, time.Since(started), 2*time.Second, "it waited past its deadline")
 	assert.False(t, relationExists(t, db, "retry_after"))
 }

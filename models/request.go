@@ -163,6 +163,7 @@ type Request struct {
 	WalkAfterTitle  *string    `pg:"walk_after_title"`
 	WalkAfterID     *int64     `pg:"walk_after_id"`
 	WalkStartedAt   *time.Time `pg:"walk_started_at"`
+	WalkPages       *int       `pg:"walk_pages"`
 	OpenComplaints  int        `pg:"open_complaints,use_zero"`
 	CreatedAt       time.Time  `pg:"created_at"`
 }

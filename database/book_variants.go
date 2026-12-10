@@ -470,14 +470,18 @@ type variantGroupRows struct {
 }
 
 // MarkBookVariantsDirty queues books whose card may have changed, in the
-// caller's transaction: the mark commits with the change or not at all.
+// caller's transaction: the mark commits with the change or not at all. The
+// same books are marked for the request matcher (MarkRequestInbox): every
+// writer that can change a card can change whether a book answers a request.
 func MarkBookVariantsDirty(ctx context.Context, conn pg.DBI, bookIDs ...int64) error {
 	if len(bookIDs) == 0 {
 		return nil
 	}
-	_, err := conn.ExecContext(ctx, `INSERT INTO book_variant_dirty (book_id)
-		SELECT DISTINCT unnest(?::bigint[]) ON CONFLICT (book_id) DO NOTHING`, pg.Array(bookIDs))
-	return err
+	if _, err := conn.ExecContext(ctx, `INSERT INTO book_variant_dirty (book_id)
+		SELECT DISTINCT unnest(?::bigint[]) ON CONFLICT (book_id) DO NOTHING`, pg.Array(bookIDs)); err != nil {
+		return err
+	}
+	return MarkRequestInbox(ctx, conn, bookIDs...)
 }
 
 // BookVariantSkip is a book the read model refused and the SQLSTATE it was

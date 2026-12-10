@@ -100,6 +100,9 @@ func main() {
 		fuzzy   = flag.Int("fuzzy", defaultFuzzy, "books the fuzzy check is measured on")
 		forward = flag.Int("forward", defaultForward, "open requests the forward pass is timed with")
 		samples = flag.String("samples", "", "directory for matched pairs with titles (local only)")
+		emit    = flag.String("emit-requests", "",
+			"write synthetic requests (database.NewRequest JSON) from books registered 60 to 30 days ago to this file, and nothing else")
+		perVariant = flag.Int("emit-per-variant", defaultEmitPerVariant, "synthetic requests of each variant -emit-requests writes")
 	)
 	flag.Parse()
 
@@ -111,7 +114,12 @@ func main() {
 		},
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-	err := run(ctx, db, *chunk, options{sample: *sample, fuzzy: *fuzzy, forward: *forward}, *samples, os.Stdout, os.Stderr)
+	var err error
+	if *emit != "" {
+		err = emitRun(ctx, db, *chunk, *emit, *perVariant, os.Stderr)
+	} else {
+		err = run(ctx, db, *chunk, options{sample: *sample, fuzzy: *fuzzy, forward: *forward}, *samples, os.Stdout, os.Stderr)
+	}
 	cancel()
 	if closeErr := db.Close(); closeErr != nil {
 		fmt.Fprintf(os.Stderr, "closing the database: %v\n", closeErr)
@@ -173,7 +181,8 @@ SELECT b.id, coalesce(b.title, '') AS title, coalesce(b.lang, '') AS lang,
     (SELECT array_agg(d.search_key ORDER BY d.position)
         FROM book_author_display AS d WHERE d.book_id = b.id AND d.search_key <> '') AS name_keys,
     (SELECT d.display FROM book_author_display AS d
-        WHERE d.book_id = b.id AND d.display <> '' ORDER BY d.position LIMIT 1) AS display
+        WHERE d.book_id = b.id AND d.display <> '' ORDER BY d.position LIMIT 1) AS display,
+    b.registerdate
 FROM opds_catalog_book AS b
 WHERE coalesce(b.approved, false) AND NOT coalesce(b.duplicate_hidden, false) AND b.id >= ? AND b.id < ?`
 
@@ -184,6 +193,8 @@ type catalogRow struct {
 	EntityIDs []string `pg:"entity_ids,array"`
 	NameKeys  []string `pg:"name_keys,array"`
 	Display   string   `pg:"display"`
+	// RegisterDate is when the scan added the book.
+	RegisterDate time.Time `pg:"registerdate"`
 }
 
 func loadCatalog(ctx context.Context, db pg.DBI, chunk int64, progress io.Writer) (*catalog, error) {
@@ -197,8 +208,10 @@ func loadCatalog(ctx context.Context, db pg.DBI, chunk int64, progress io.Writer
 		if _, err := db.QueryContext(ctx, &rows, catalogBooksSQL, from, from+chunk); err != nil {
 			return nil, fmt.Errorf("reading books %d..%d: %w", from, from+chunk, err)
 		}
-		for _, r := range rows {
-			b := catBook{ID: r.ID, Title: r.Title, Lang: r.Lang, NameKeys: r.NameKeys, Display: r.Display}
+		for i := range rows {
+			r := &rows[i]
+			b := catBook{ID: r.ID, Title: r.Title, Lang: r.Lang, NameKeys: r.NameKeys, Display: r.Display,
+				Registered: r.RegisterDate}
 			for _, s := range r.EntityIDs {
 				if id, err := uuid.Parse(s); err == nil {
 					b.EntityIDs = append(b.EntityIDs, id)
@@ -220,6 +233,8 @@ type catBook struct {
 	NameKeys  []string
 	// Display is the first author line as the site shows it.
 	Display string
+	// Registered is when the scan added the book.
+	Registered time.Time
 }
 
 func (b *catBook) rule() requestmatch.Book {

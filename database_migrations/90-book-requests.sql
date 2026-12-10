@@ -74,6 +74,8 @@ CREATE TABLE public.book_request (
     walk_after_title  text,
     walk_after_id     bigint,
     walk_started_at   timestamptz,
+    -- Pages the walk in progress has read, over every pass it spans.
+    walk_pages        integer,
     open_complaints   integer     NOT NULL DEFAULT 0,
     created_at        timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT book_request_public_id_key UNIQUE (public_id),
@@ -106,6 +108,7 @@ CREATE TABLE public.book_request (
     CONSTRAINT book_request_decided_check CHECK (decided_by IS NULL OR decided_by_name IS NOT NULL),
     CONSTRAINT book_request_walk_check CHECK ((walk_kind IS NULL) = (walk_after_title IS NULL)
         AND (walk_kind IS NULL) = (walk_after_id IS NULL) AND (walk_kind IS NULL) = (walk_started_at IS NULL)
+        AND (walk_kind IS NULL) = (walk_pages IS NULL) AND (walk_pages IS NULL OR walk_pages > 0)
         AND (walk_kind IS NULL OR walk_kind IN ('backfill', 'sweep')))
 );
 

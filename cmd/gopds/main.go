@@ -55,7 +55,8 @@ func main() {
 // subcommand runs the processes that share this binary with the site but not
 // its configuration. It must stay ahead of loadConfiguration: the upload
 // parser may never see config.yaml, which carries the JWT secret and every
-// credential.
+// credential. request-matcher-once reads the database and requests sections
+// only (config.LoadRequestMatcher).
 func subcommand(args []string) (code int, handled bool) {
 	if len(args) <= 1 {
 		return 0, false
@@ -67,6 +68,8 @@ func subcommand(args []string) (code int, handled bool) {
 		// The coordinator has a configuration of its own: the database and
 		// the uploads key, never the site's secrets.
 		return runUploadCoordinator(), true
+	case requestMatcherOnceCommand:
+		return requestMatcherOnce(args[2:], os.Stdout, os.Stderr), true
 	}
 	return 0, false
 }
@@ -100,6 +103,10 @@ func run() (code int) {
 			code = 1
 		}
 	}()
+
+	// The request matcher runs only while requests are on, and stops before
+	// the pool closes: deferred after the shutdown above, it runs before it.
+	defer startRequestMatcher(db, &cfg.Requests)()
 
 	// One search service for every adapter, built on the same pool the
 	// package-global database helpers use.

@@ -421,6 +421,20 @@ func LoadCoordinator() (*Config, error) {
 	return load(validateCoordinatorConfig)
 }
 
+// LoadRequestMatcher loads the configuration of `gopds request-matcher-once`,
+// an operator's one pass of the request matcher: it validates postgres and
+// the requests section only, and needs no secret_key, sessions or mail.
+func LoadRequestMatcher() (*Config, error) {
+	return load(validateRequestMatcherConfig)
+}
+
+func validateRequestMatcherConfig(cfg *Config) error {
+	if cfg.Postgres.DBUser == "" || cfg.Postgres.DBName == "" {
+		return fmt.Errorf("postgres configuration is incomplete")
+	}
+	return cfg.Requests.validate()
+}
+
 func validateCoordinatorConfig(cfg *Config) error {
 	if cfg.Postgres.DBUser == "" || cfg.Postgres.DBName == "" {
 		return fmt.Errorf("postgres configuration is incomplete")

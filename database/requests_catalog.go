@@ -368,14 +368,10 @@ func RequestCatalogExact(ctx context.Context, db pg.DBI, r *requestmatch.Request
 		return nil, fmt.Errorf("reading exact catalog candidates of a request: %w", err)
 	}
 	books := make([]requestmatch.Book, 0, len(rows))
-	for _, row := range rows {
-		b := requestmatch.Book{ID: row.ID, Title: row.Title, Lang: row.Lang, Visible: true, NameKeys: row.NameKeys}
-		for _, s := range row.EntityIDs {
-			id, err := uuid.Parse(s)
-			if err != nil {
-				return nil, fmt.Errorf("reading exact catalog candidates: book %d entity %q: %w", row.ID, s, err)
-			}
-			b.EntityIDs = append(b.EntityIDs, id)
+	for i := range rows {
+		b, err := exactRowBook(&rows[i])
+		if err != nil {
+			return nil, err
 		}
 		books = append(books, b)
 	}
@@ -389,9 +385,94 @@ func RequestCatalogExact(ctx context.Context, db pg.DBI, r *requestmatch.Request
 // limit books begin with the key, the sets are unknown: nil, which gives no
 // title-only verdict.
 func RequestTitleAuthors(ctx context.Context, db pg.DBI, r *requestmatch.Request, limit int) ([]requestmatch.AuthorSet, error) {
-	books, err := RequestCatalogExact(ctx, db, r, limit+1)
+	_, sets, err := RequestTitleCandidates(ctx, db, r, limit)
+	return sets, err
+}
+
+// RequestTitleCandidates is RequestTitleAuthors that keeps the books it read:
+// the backfill and the sweep of a request without persons propose from them.
+// One read of at most limit+1 books; more than limit is unknown (nil, nil).
+func RequestTitleCandidates(ctx context.Context, db pg.DBI, r *requestmatch.Request, limit int) (
+	books []requestmatch.Book, sets []requestmatch.AuthorSet, err error) {
+	books, err = RequestCatalogExact(ctx, db, r, limit+1)
 	if err != nil || len(books) > limit {
-		return nil, err
+		return nil, nil, err
 	}
-	return requestmatch.TitleAuthorSets(r, books), nil
+	return books, requestmatch.TitleAuthorSets(r, books), nil
+}
+
+// CatalogCursor is where a walk over a request's title range stands: the
+// last book read, as the pair the pattern index orders by. The zero value is
+// the start of the range.
+type CatalogCursor struct {
+	Title string
+	ID    int64
+}
+
+// requestCatalogPageSQL is requestCatalogExactSQL after a cursor, in the
+// order of idx_book_title_search_norm_pattern (text_pattern_ops: ~<~), then
+// by id. ?0 is the pattern, ?1 and ?2 the cursor's title and id, ?3 the
+// page size. The redundant n ~>=~ ?1 is what puts the cursor into the index
+// condition, so each page starts the index range at the cursor.
+const requestCatalogPageSQL = `
+SELECT b.id, b.title, coalesce(b.lang, '') AS lang,
+    public.search_normalize(b.title) AS norm,
+    (SELECT array_agg(DISTINCT x::text ORDER BY x::text)
+        FROM book_author_display AS d, unnest(d.entity_ids) AS x WHERE d.book_id = b.id) AS entity_ids,
+    (SELECT array_agg(d.search_key ORDER BY d.position)
+        FROM book_author_display AS d WHERE d.book_id = b.id AND d.search_key <> '') AS name_keys
+FROM opds_catalog_book AS b
+WHERE public.search_normalize(b.title) LIKE ?0::text
+    AND public.search_normalize(b.title) ~>=~ ?1::text
+    AND (public.search_normalize(b.title) ~>~ ?1::text OR b.id > ?2)
+    AND coalesce(b.approved, false)
+    AND NOT coalesce(b.duplicate_hidden, false)
+ORDER BY public.search_normalize(b.title) USING ~<~, b.id
+LIMIT ?3`
+
+type catalogPageRow struct {
+	catalogExactRow
+	Norm string `pg:"norm"`
+}
+
+// RequestCatalogExactPage reads the next page of a request's candidates
+// after the cursor, at most limit. done is a short page: the range is read to
+// its end. An empty page is done and gives back the cursor it was given;
+// a full page is never done, whatever its books are.
+func RequestCatalogExactPage(ctx context.Context, db pg.DBI, r *requestmatch.Request, after CatalogCursor,
+	limit int) (books []requestmatch.Book, next CatalogCursor, done bool, err error) {
+	if r.TitleKey == "" || limit <= 0 || strings.ContainsAny(r.TitleKey, `%_\`) {
+		return nil, after, true, nil
+	}
+	var rows []catalogPageRow
+	if _, err := db.QueryContext(ctx, &rows, requestCatalogPageSQL, r.TitleKey+"%", after.Title, after.ID,
+		limit); err != nil {
+		return nil, after, false, fmt.Errorf("reading a page of catalog candidates of a request: %w", err)
+	}
+	books = make([]requestmatch.Book, 0, len(rows))
+	for i := range rows {
+		b, err := exactRowBook(&rows[i].catalogExactRow)
+		if err != nil {
+			return nil, after, false, err
+		}
+		books = append(books, b)
+	}
+	if len(rows) == 0 {
+		return books, after, true, nil
+	}
+	last := rows[len(rows)-1]
+	return books, CatalogCursor{Title: last.Norm, ID: last.ID}, len(rows) < limit, nil
+}
+
+// exactRowBook is a candidate row as the matching rule reads it.
+func exactRowBook(row *catalogExactRow) (requestmatch.Book, error) {
+	b := requestmatch.Book{ID: row.ID, Title: row.Title, Lang: row.Lang, Visible: true, NameKeys: row.NameKeys}
+	for _, s := range row.EntityIDs {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return b, fmt.Errorf("reading catalog candidates: book %d entity %q: %w", row.ID, s, err)
+		}
+		b.EntityIDs = append(b.EntityIDs, id)
+	}
+	return b, nil
 }

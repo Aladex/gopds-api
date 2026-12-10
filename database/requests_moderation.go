@@ -343,20 +343,27 @@ func InsertMatchProposal(ctx context.Context, db *pg.DB, requestID, bookID int64
 		if !req.Status.IsOpen() {
 			return nil
 		}
-		var ids []int64
-		if _, err := tx.QueryContext(ctx, &ids, `INSERT INTO book_request_match (request_id, book_id, verdict, state)
-			VALUES (?, ?, ?, 'pending') ON CONFLICT (request_id, book_id) DO NOTHING RETURNING id`,
-			requestID, bookID, string(verdict)); err != nil {
-			return fmt.Errorf("proposing a book: %w", err)
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		inserted = true
-		return requestEvent(ctx, tx, requestID, 0, "match_proposed",
-			map[string]any{detailBookID: bookID, "verdict": verdict, detailMatchID: ids[0]})
+		inserted, err = insertProposal(ctx, tx, requestID, bookID, verdict)
+		return err
 	})
 	return inserted, err
+}
+
+// insertProposal proposes a book for a request whose row tx holds: no
+// proposal over an existing pair (rejected, information or pending), and a
+// match_proposed event by the system for a new one.
+func insertProposal(ctx context.Context, tx *pg.Tx, requestID, bookID int64, verdict models.MatchVerdict) (bool, error) {
+	var ids []int64
+	if _, err := tx.QueryContext(ctx, &ids, `INSERT INTO book_request_match (request_id, book_id, verdict, state)
+		VALUES (?, ?, ?, 'pending') ON CONFLICT (request_id, book_id) DO NOTHING RETURNING id`,
+		requestID, bookID, string(verdict)); err != nil {
+		return false, fmt.Errorf("proposing a book: %w", err)
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	return true, requestEvent(ctx, tx, requestID, 0, "match_proposed",
+		map[string]any{detailBookID: bookID, "verdict": verdict, detailMatchID: ids[0]})
 }
 
 // reason checks a moderator's closing reason against the status it closes to.

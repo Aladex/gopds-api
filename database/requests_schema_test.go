@@ -123,7 +123,7 @@ func TestRequestChecksRefuseBadRows(t *testing.T) {
 		{"merged into another", base.with("status", "'merged'", "merged_into", pgInt(targetID), "closed_at", closed)},
 		{"abandoned", base.with("status", "'abandoned'", "closed_at", closed)},
 		{"a walk in progress", base.with("walk_kind", "'sweep'", "walk_after_title", "''", "walk_after_id", "0",
-			"walk_started_at", "now()")},
+			"walk_started_at", "now()", "walk_pages", "1")},
 		{"filed by a deleted account", base.with("filer_id", "")},
 	} {
 		if err := inSavepoint(t, tx, ok.row.insert()); err != nil {
@@ -160,7 +160,11 @@ func TestRequestChecksRefuseBadRows(t *testing.T) {
 		{"a decider without a name", "book_request_decided_check", base.with("decided_by", pgInt(filer))},
 		{"half a walk", "book_request_walk_check", base.with("walk_kind", "'sweep'")},
 		{"an unknown walk", "book_request_walk_check", base.with("walk_kind", "'scan'", "walk_after_title", "''",
-			"walk_after_id", "0", "walk_started_at", "now()")},
+			"walk_after_id", "0", "walk_started_at", "now()", "walk_pages", "1")},
+		{"a walk without its pages", "book_request_walk_check", base.with("walk_kind", "'sweep'",
+			"walk_after_title", "''", "walk_after_id", "0", "walk_started_at", "now()")},
+		{"a walk of no pages", "book_request_walk_check", base.with("walk_kind", "'sweep'",
+			"walk_after_title", "''", "walk_after_id", "0", "walk_started_at", "now()", "walk_pages", "0")},
 	} {
 		err := inSavepoint(t, tx, bad.row.insert())
 		if err == nil {

@@ -95,7 +95,8 @@ func fakeDeps(c *catalog) deps {
 		},
 		check: func(_ context.Context, title string, _ []requestmatch.Person, _ string, limit int) ([]database.CatalogHit, error) {
 			var hits []database.CatalogHit
-			for _, b := range c.books {
+			for i := range c.books {
+				b := &c.books[i]
 				if len(hits) < limit && strings.Contains(dropInnerLetter(b.Title), title) {
 					hits = append(hits, database.CatalogHit{BookID: b.ID, Title: b.Title})
 				}
