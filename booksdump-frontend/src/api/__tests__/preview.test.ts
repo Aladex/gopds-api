@@ -1,5 +1,5 @@
 import { ApiError } from '@/api/errors';
-import { previewClient, classifyPreviewError } from '@/api/preview';
+import { previewClient, classifyPreviewError, uploadPreviewClient } from '@/api/preview';
 
 // ponytail: test helpers only - minimal duplication with http.test.ts
 
@@ -257,5 +257,27 @@ describe('mutation tests', () => {
             },
         );
         expect(initOf(0).signal).toBe(controller.signal);
+    });
+});
+
+describe('uploadPreviewClient', () => {
+    it('reads an upload through the uploads routes', async () => {
+        fetchSpy.mockResolvedValue(
+            jsonResponse({ revision: 'r', chunk_count: 1, toc: [], images: [], first_chunk: '' }),
+        );
+        const client = uploadPreviewClient('0b7d2c1e-uuid');
+
+        await client.getPreview('0b7d2c1e-uuid');
+        expect(urlOf(0)).toBe('/api/uploads/0b7d2c1e-uuid/preview');
+
+        fetchSpy.mockResolvedValue(jsonResponse({ chunk: '<p>x</p>' }));
+        await client.getChunk('0b7d2c1e-uuid', 4, 'rev2');
+        expect(urlOf(1)).toBe('/api/uploads/0b7d2c1e-uuid/preview/chunk/4?revision=rev2');
+    });
+
+    it('needs a revision for a chunk, as the catalogue client does', async () => {
+        const client = uploadPreviewClient('u');
+        await expect(client.getChunk('u', 1, '')).rejects.toThrow('revision is required');
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 });

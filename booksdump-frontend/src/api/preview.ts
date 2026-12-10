@@ -74,6 +74,51 @@ export const previewClient = {
     },
 };
 
+/**
+ * The reader's transport: the catalogue's, or an upload's. Written with
+ * method signatures, so previewClient (which takes a catalogue id) is one, and
+ * the reader can hand it an upload's public id through an upload's client.
+ */
+export interface PreviewClient {
+    getPreview(bookId: number | string, signal?: AbortSignal): Promise<PreviewResponse>;
+    getChunk(
+        bookId: number | string,
+        chunkNumber: number,
+        revision: string,
+        signal?: AbortSignal,
+    ): Promise<ChunkResponse>;
+    getImage(
+        bookId: number | string,
+        imageNumber: number,
+        revision: string,
+        signal?: AbortSignal,
+    ): Promise<Blob>;
+}
+
+/**
+ * uploadPreviewClient reads one upload through its own routes, with the same
+ * contract as the catalogue client so the reader takes either. The server
+ * lets the uploader and moderators in and answers 404 to anyone else. The
+ * pictures are addressed by the chunk HTML itself, generation included.
+ */
+export function uploadPreviewClient(id: string): PreviewClient {
+    const base = `/uploads/${encodeURIComponent(id)}/preview`;
+    return {
+        getPreview: (_bookId, signal) => http.get<PreviewResponse>(base, { signal }),
+        getChunk: async (_bookId, chunkNumber, revision, signal) => {
+            requireRevision(revision);
+            return http.get<ChunkResponse>(`${base}/chunk/${chunkNumber}`, {
+                query: { revision },
+                signal,
+            });
+        },
+        getImage: async (_bookId, imageNumber, revision, signal) => {
+            requireRevision(revision);
+            return requestBlob(`${base}/image/${imageNumber}`, { query: { revision }, signal });
+        },
+    };
+}
+
 export function classifyPreviewError(error: unknown): ClassifiedPreviewError {
     if (error instanceof DOMException && error.name === 'AbortError') {
         return { kind: 'retryable' };

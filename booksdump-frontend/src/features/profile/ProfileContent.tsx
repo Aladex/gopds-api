@@ -10,9 +10,13 @@ import {
     UserRound,
     ChevronRight,
     ShieldUser,
+    BookUp,
+    ClipboardCheck,
+    type LucideIcon,
 } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Expandable } from '@/shared/ui/expandable';
 import { Input } from '@/shared/ui/input';
@@ -31,6 +35,28 @@ import TelegramSettings, {
     useTelegramConnection,
 } from '@/features/telegram/TelegramSettings';
 import type { ProfileSection } from '@/features/profile/ProfileOpenerContext';
+import { useUploadsAccessFor } from '@/features/uploads/uploadsAccess';
+
+/**
+ * ProfileLinkRow is a way out of the profile to a page of the reader's own:
+ * a finger's height, the icon, the name, what is new there, and a chevron.
+ */
+const ProfileLinkRow: React.FC<
+    React.PropsWithChildren<{ to: string; icon: LucideIcon; label: string; onClick: () => void }>
+> = ({ to, icon: Icon, label, onClick, children }) => (
+    <Link
+        to={to}
+        onClick={onClick}
+        className="flex min-h-12 items-center gap-3 rounded-md border border-border px-3 text-[15px] text-foreground no-underline outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-focus"
+    >
+        <Icon aria-hidden="true" className="size-5 text-muted-foreground" />
+        {label}
+        <span className="ml-auto flex items-center gap-2">
+            {children}
+            <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
+        </span>
+    </Link>
+);
 
 type ProfileContentProps = {
     open: boolean;
@@ -205,6 +231,12 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
         onClose();
     };
 
+    // The uploads and the moderation queue, once the server has said they
+    // are open to this reader.
+    const access = useUploadsAccessFor(user);
+    const uploadsOpen = access.available === true;
+    const moderator = uploadsOpen && Boolean(user?.is_moderator || user?.is_superuser);
+
     // An empty new password is "no change", so the Save is held only while a
     // password is being typed that the server would refuse as too short.
     const newPasswordTooShort =
@@ -221,21 +253,54 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
                 )}
             </div>
 
-            {/* A place to go, not a setting, so it stands above the tabs. A
-                phone's header has no section links; a desktop's row has this. */}
-            {inSheet && user?.is_superuser && (
-                <Link
-                    to="/admin"
-                    onClick={handleClose}
-                    className="mt-3 flex min-h-12 items-center gap-3 rounded-md border border-border px-3 text-[15px] outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-focus"
-                >
-                    <ShieldUser aria-hidden="true" className="size-5 text-muted-foreground" />
-                    {t('adminLink')}
-                    <ChevronRight
-                        aria-hidden="true"
-                        className="ml-auto size-4 text-muted-foreground"
-                    />
-                </Link>
+            {/* Places to go, not settings, so they stand above the tabs. A
+                phone's header has no section links; a desktop's row has the
+                moderation queue and the admin panel, so only the sheet lists
+                them. The uploads have no section of their own, so both do. */}
+            {(uploadsOpen || (inSheet && (moderator || user?.is_superuser))) && (
+                <div className="mt-3 flex flex-col gap-2">
+                    {uploadsOpen && (
+                        <ProfileLinkRow
+                            to="/uploads"
+                            icon={BookUp}
+                            label={t('uploads.link')}
+                            onClick={handleClose}
+                        >
+                            {access.changed && (
+                                <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                                    <span
+                                        aria-hidden="true"
+                                        className="size-2 rounded-full bg-primary"
+                                    />
+                                    {t('uploads.changedBadge')}
+                                </span>
+                            )}
+                        </ProfileLinkRow>
+                    )}
+                    {inSheet && moderator && (
+                        <ProfileLinkRow
+                            to="/moderation/uploads"
+                            icon={ClipboardCheck}
+                            label={t('moderation.link')}
+                            onClick={handleClose}
+                        >
+                            {access.pending && (
+                                <Badge variant="secondary" className="tabular-nums">
+                                    <span className="sr-only">{`${t('moderation.queueBadge')}: `}</span>
+                                    {access.pending}
+                                </Badge>
+                            )}
+                        </ProfileLinkRow>
+                    )}
+                    {inSheet && user?.is_superuser && (
+                        <ProfileLinkRow
+                            to="/admin"
+                            icon={ShieldUser}
+                            label={t('adminLink')}
+                            onClick={handleClose}
+                        />
+                    )}
+                </div>
             )}
 
             {/*

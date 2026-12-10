@@ -273,6 +273,16 @@ describe('BooksList scoped search', () => {
         );
     });
 
+    it('opens a pinned book whatever book language the reader chose', async () => {
+        // A moderator's «open in the library» and the uploader's mail name
+        // one book; an English book must not vanish behind a Russian filter.
+        renderAt('/books/page/1?book_id=602863');
+
+        await waitFor(() => expect(listBooks).toHaveBeenCalled());
+        const query = listBooks.mock.calls[0][0];
+        expect(query).toEqual(expect.objectContaining({ book_id: '602863', lang: '' }));
+    });
+
     it('pins an exact book on a broad title search without borrowing an author', async () => {
         // The context may still hold the author whose list the reader came
         // from; a broad title search is broad, and must not inherit it.

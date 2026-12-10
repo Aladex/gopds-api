@@ -141,6 +141,9 @@ export function useBooksQuery() {
         const bookId = searchParams.get('book_id');
         if (bookId) {
             params.book_id = bookId;
+            // The pin names one book: the reader's language filter would
+            // only hide it when the book is in another language.
+            params.lang = '';
         }
 
         // One card per book everywhere on the site: the feed, the scoped

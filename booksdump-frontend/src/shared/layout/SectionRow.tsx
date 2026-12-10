@@ -14,6 +14,13 @@ import { useTravellingUnderline } from '@/shared/hooks/useTravellingUnderline';
 import { CONTENT_COLUMN, PHONE_QUERY } from '@/shared/layout/breakpoints';
 import NavUnderline from '@/shared/layout/NavUnderline';
 import { activeNavItem, useNavItems, type NavItem } from '@/shared/layout/navItems';
+import { useUploadsAccessFor } from '@/features/uploads/uploadsAccess';
+
+/** The sections that are somewhere to work rather than to read. */
+const WORKSPACES: ReadonlySet<NavItem['id']> = new Set(['moderation', 'admin']);
+
+/** The pages of the reader's own, which are no section of the row's. */
+const OWN_PAGES = /^\/uploads(?:\/|$)/;
 
 /**
  * SectionRow is the one place the sections live, under the header, at every
@@ -62,10 +69,16 @@ const SectionRow: React.FC = () => {
     const { searchItem, setSearchItem } = useSearchBar();
     const isPhone = useMediaQuery(PHONE_QUERY);
 
-    const items = useNavItems(Boolean(user?.is_superuser));
-    // A workspace rather than somewhere to read, and a phone reaches it through
-    // the profile.
-    const drawn = items.filter((item) => !(isPhone && item.id === 'admin'));
+    const access = useUploadsAccessFor(user);
+    const moderator =
+        Boolean(user?.is_moderator || user?.is_superuser) && access.available === true;
+    const items = useNavItems(
+        Boolean(user?.is_superuser),
+        moderator ? { count: access.pending } : null,
+    );
+    // Workspaces rather than somewhere to read, and a phone reaches them
+    // through the profile.
+    const drawn = items.filter((item) => !(isPhone && WORKSPACES.has(item.id)));
 
     // Matched against every section, drawn from this surface's own: inside the
     // admin panel on a phone none of the drawn ones is current, not the first.
@@ -82,7 +95,16 @@ const SectionRow: React.FC = () => {
         { id: 'found-books', label: t('booksTab'), type: 'books', count: counts.books },
         { id: 'found-authors', label: t('authorsTab'), type: 'authors', count: counts.authors },
     ] as const;
-    const currentKey = asked ? (onAuthors ? 'found-authors' : 'found-books') : current.id;
+    // A page of the reader's own (their uploads) belongs to no section, and
+    // the row marks none rather than the catalogue's.
+    const ownPage = OWN_PAGES.test(pathname);
+    const currentKey = asked
+        ? onAuthors
+            ? 'found-authors'
+            : 'found-books'
+        : ownPage
+          ? ''
+          : current.id;
 
     const query = searchItem.trim();
     const hrefOf = (item: NavItem) => {
@@ -98,7 +120,7 @@ const SectionRow: React.FC = () => {
     };
 
     const shape = [
-        ...drawn.map((item) => item.id + item.label),
+        ...drawn.map((item) => item.id + item.label + (item.count ?? '')),
         asked,
         counts.books,
         counts.authors,
@@ -187,6 +209,21 @@ const SectionRow: React.FC = () => {
                         className={tabClass(currentKey === item.id)}
                     >
                         {item.label}
+                        {item.count !== undefined && (
+                            <span className="sr-only">{`, ${t('moderation.queueBadge')}:`}</span>
+                        )}
+                        {item.count !== undefined && (
+                            <span
+                                className={cn(
+                                    'text-xs tabular-nums',
+                                    currentKey === item.id
+                                        ? 'font-medium'
+                                        : 'font-normal text-muted-foreground',
+                                )}
+                            >
+                                {item.count}
+                            </span>
+                        )}
                     </Link>
                 ))}
                 <NavUnderline box={box} placed={placed} className="-mt-px h-[3px] bg-primary" />

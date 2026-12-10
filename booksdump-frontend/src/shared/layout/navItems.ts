@@ -9,20 +9,29 @@ import { useTranslation } from 'react-i18next';
 
 export interface NavItem {
     /** Stable key, independent of the translated label. */
-    id: 'books' | 'favourites' | 'collections' | 'admin';
+    id: 'books' | 'favourites' | 'collections' | 'moderation' | 'admin';
     label: string;
+    /** A count beside the label: the moderation queue's length. */
+    count?: string;
     path: string;
     /** Matches every route belonging to the section, not just its landing page. */
     regex: RegExp;
 }
 
 /**
- * Built afresh on every render rather than memoised. It is four small objects,
+ * Moderation comes before the admin panel and, like it, is a workspace a
+ * phone reaches through the profile.
+ *
+ * Built afresh on every render rather than memoised. It is a handful of small objects,
  * nobody puts the array in a dependency list, and a memo would have needed
  * i18n.language named by hand so the labels followed a language change —
  * a dependency the linter could not see and had to be told to ignore.
  */
-export function useNavItems(isSuperuser: boolean): NavItem[] {
+export function useNavItems(
+    isSuperuser: boolean,
+    /** Given to a moderator once uploads are open to them: the queue and its length. */
+    moderation?: { count?: string } | null,
+): NavItem[] {
     const { t } = useTranslation();
 
     const items: NavItem[] = [
@@ -40,6 +49,15 @@ export function useNavItems(isSuperuser: boolean): NavItem[] {
             regex: /^\/collections/,
         },
     ];
+    if (moderation) {
+        items.push({
+            id: 'moderation',
+            label: t('moderation.link'),
+            path: '/moderation/uploads',
+            regex: /^\/moderation(?:\/|$)/,
+            count: moderation.count,
+        });
+    }
     if (isSuperuser) {
         items.push({ id: 'admin', label: t('adminTab'), path: '/admin', regex: /^\/admin/ });
     }

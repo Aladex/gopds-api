@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { previewClient, classifyPreviewError } from '@/api/preview';
+import { previewClient, classifyPreviewError, type PreviewClient } from '@/api/preview';
 import type { PreviewErrorKind, PreviewResponse, TocItem } from '@/api/preview';
 import { Button } from '@/shared/ui/button';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -26,10 +26,16 @@ interface ChunkFailure {
 
 interface BookPreviewDialogProps {
     open: boolean;
-    bookId: number | null;
+    /** A catalogue book's id, or an upload's public id read through an upload client. */
+    bookId: number | string | null;
     /** BCP-47-ish language code from the book record, for the text column's `lang`. */
     bookLang?: string;
     onClose: () => void;
+    /**
+     * Where the book is read from: the catalogue unless an upload's client is given.
+     * The effects depend on it, so a caller keeps one client per book (useMemo).
+     */
+    client?: PreviewClient;
 }
 
 /**
@@ -245,6 +251,7 @@ export default function BookPreviewDialog({
     bookId,
     bookLang,
     onClose,
+    client = previewClient,
 }: BookPreviewDialogProps) {
     const { t } = useTranslation();
     // The one width question this file asks, and it is the reader's own, not
@@ -360,7 +367,7 @@ export default function BookPreviewDialog({
         setTocPanelOpen(false);
         setPendingScroll(null);
 
-        previewClient.getPreview(bookId, controller.signal).then(
+        client.getPreview(bookId, controller.signal).then(
             (p) => {
                 if (generation !== previewGeneration.current) return;
                 if (controller.signal.aborted) return;
@@ -380,7 +387,7 @@ export default function BookPreviewDialog({
         );
 
         return () => controller.abort();
-    }, [open, bookId, firstRetry]);
+    }, [open, bookId, firstRetry, client]);
 
     // Whether the chunk effect needs to run. Deriving this from `portions`
     // rather than reading it through a ref keeps the rules-of-react happy and
@@ -410,7 +417,7 @@ export default function BookPreviewDialog({
         // `portions` — see the contract above.
         setChunkFailure(null);
 
-        previewClient.getChunk(bookId, frontier, preview.revision, controller.signal).then(
+        client.getChunk(bookId, frontier, preview.revision, controller.signal).then(
             (res) => {
                 if (generation !== chunkGeneration.current) return;
                 if (controller.signal.aborted) return;
@@ -429,7 +436,7 @@ export default function BookPreviewDialog({
         );
 
         return () => controller.abort();
-    }, [needsChunkFetch, frontier, preview, bookId, chunkRetry]);
+    }, [needsChunkFetch, frontier, preview, bookId, chunkRetry, client]);
 
     // The frontier is the last portion of the book: there is nothing further
     // to fetch. It was called `isFirstChunkLast` when the first chunk was the

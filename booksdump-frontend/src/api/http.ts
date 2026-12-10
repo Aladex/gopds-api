@@ -34,7 +34,12 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
     skipRefresh?: boolean;
 }
 
-function csrfToken(): string | null {
+/**
+ * csrfToken is the token the CSRF cookie carries, for the X-CSRF-Token header
+ * of a write. Exported for the one write that cannot go through request(): an
+ * upload, which needs XMLHttpRequest for its progress.
+ */
+export function csrfToken(): string | null {
     const value = document.cookie
         .split('; ')
         .find((row) => row.startsWith('csrf_token='))
@@ -96,7 +101,8 @@ async function parseBody(response: Response): Promise<unknown> {
     }
 }
 
-async function refreshSession(): Promise<boolean> {
+/** refreshSession renews the access cookie; exported for the upload's XHR. */
+export async function refreshSession(): Promise<boolean> {
     try {
         // Registered without the CSRF middleware on the backend, so no header.
         const response = await fetch(`${API_BASE}/api/refresh-token`, {

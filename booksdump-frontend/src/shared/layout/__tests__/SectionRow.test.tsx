@@ -30,6 +30,11 @@ const searchState = {
 };
 vi.mock('@/context/SearchBarContext', () => ({ useSearchBar: () => searchState }));
 
+const uploads = vi.hoisted(() => ({
+    state: { changed: false } as { available?: boolean; changed: boolean; pending?: string },
+}));
+vi.mock('@/features/uploads/uploadsAccess', () => ({ useUploadsAccessFor: () => uploads.state }));
+
 const phone = { current: false };
 vi.mock('@/shared/hooks/useMediaQuery', () => ({
     useMediaQuery: () => phone.current,
@@ -63,6 +68,7 @@ beforeEach(() => {
     listBooks.mockResolvedValue({ books: [], length: 1158 });
     listAuthors.mockResolvedValue({ authors: [], length: 22, total: 213 });
     searchState.searchItem = '';
+    uploads.state = { changed: false };
 });
 
 describe('SectionRow marks', () => {
@@ -298,5 +304,58 @@ describe('SectionRow on a search', () => {
         renderRow(SEARCH);
 
         expect(screen.getByRole('navigation').dataset.squeeze).toBe('0');
+    });
+});
+
+describe('SectionRow on a page of the reader’s own', () => {
+    it('marks no section on the uploads page', () => {
+        renderRow('/uploads');
+        expect(screen.queryByRole('link', { current: 'page' })).toBeNull();
+    });
+});
+
+describe('SectionRow moderation', () => {
+    const moderator = () => {
+        authState.user = {
+            username: 'mod',
+            is_superuser: false,
+            books_lang: 'ru',
+            is_moderator: true,
+        } as typeof authState.user;
+    };
+
+    it('gives a moderator the queue, with its count, before Админ from 601 up', () => {
+        moderator();
+        authState.user = { ...authState.user, is_superuser: true };
+        uploads.state = { available: true, changed: false, pending: '4' };
+        renderRow('/moderation/uploads');
+
+        const queue = screen.getByRole('link', { name: /moderation\.link/ });
+        expect(queue).toHaveAttribute('href', '/moderation/uploads');
+        expect(queue).toHaveTextContent('4');
+        expect(current()).toBe(queue);
+        const names = screen.getAllByRole('link').map((each) => each.textContent);
+        expect(names.findIndex((name) => name?.startsWith('moderation.link'))).toBe(
+            names.indexOf('adminTab') - 1,
+        );
+    });
+
+    it('leaves it out while uploads are not open, for a reader, and on a phone', () => {
+        moderator();
+        uploads.state = { available: undefined, changed: false };
+        const first = renderRow('/books/page/1');
+        expect(screen.queryByRole('link', { name: /moderation\.link/ })).toBeNull();
+        first.unmount();
+
+        authState.user = { username: 'reader', is_superuser: false, books_lang: 'ru' };
+        uploads.state = { available: true, changed: false };
+        const second = renderRow('/books/page/1');
+        expect(screen.queryByRole('link', { name: /moderation\.link/ })).toBeNull();
+        second.unmount();
+
+        moderator();
+        phone.current = true;
+        renderRow('/books/page/1');
+        expect(screen.queryByRole('link', { name: /moderation\.link/ })).toBeNull();
     });
 });
