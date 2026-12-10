@@ -91,6 +91,8 @@ export interface RequestForm {
     author: string;
     link: string;
     comment: string;
+    /** The language the reader wants the book in; left out, their books language. */
+    lang?: string;
     /** The catalogue books the reader saw and sent anyway. */
     saw_book_ids?: number[];
 }
@@ -122,8 +124,8 @@ export const getRequest = (id: string, signal?: AbortSignal) =>
 export const lookup = (q: string, signal?: AbortSignal) =>
     http.get<{ items: PublicRequest[] }>(`${BASE}/lookup`, { query: { q }, signal });
 
-export const check = (title: string, author: string) =>
-    http.post<CheckAnswer>(`${BASE}/check`, { title, author });
+export const check = (title: string, author: string, lang?: string) =>
+    http.post<CheckAnswer>(`${BASE}/check`, lang ? { title, author, lang } : { title, author });
 
 export const createRequest = (body: RequestForm) => http.post<CreateAnswer>(BASE, body);
 

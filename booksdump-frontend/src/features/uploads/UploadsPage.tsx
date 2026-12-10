@@ -15,7 +15,7 @@ import {
     DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery';
-import { PHONE_QUERY } from '@/shared/layout/breakpoints';
+import { CONTENT_COLUMN, PHONE_QUERY } from '@/shared/layout/breakpoints';
 import { downloadViaIframe } from '@/shared/lib/downloadViaIframe';
 import { useAuth } from '@/context/AuthContext';
 import { isApiError } from '@/api/errors';
@@ -37,6 +37,7 @@ import {
     useUploadsAccess,
 } from '@/features/uploads/uploadsAccess';
 import { StatusChip, authorsLine, catalogBookPath } from '@/features/uploads/uploadText';
+import { cn } from '@/shared/lib/utils';
 
 export const UPLOADS_PATH = '/uploads';
 
@@ -353,108 +354,117 @@ const UploadsPage: React.FC = () => {
     }
 
     return (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-            <OwnPagesHeader />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-[13px] text-muted-foreground">{t('uploads.formats')}</span>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                        setResume(null);
-                        setOpening((n) => n + 1);
-                        setSheetOpen(true);
-                    }}
-                >
-                    <Upload aria-hidden="true" />
-                    {t('uploads.uploadButton')}
-                </Button>
-            </div>
-
-            {load === 'error' && (
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                    <p role="alert" className="m-0 text-destructive">
-                        {t('uploads.loadError')}
-                    </p>
-                    <Button variant="outline" size="sm" onClick={reload}>
-                        {t('uploads.retry')}
+        // The site's content column, so the page lines up with the section row.
+        <div className="p-4">
+            <div className={cn(CONTENT_COLUMN, 'flex flex-col gap-4')}>
+                <OwnPagesHeader />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-[13px] text-muted-foreground">
+                        {t('uploads.formats')}
+                    </span>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                            setResume(null);
+                            setOpening((n) => n + 1);
+                            setSheetOpen(true);
+                        }}
+                    >
+                        <Upload aria-hidden="true" />
+                        {t('uploads.uploadButton')}
                     </Button>
                 </div>
-            )}
-            {load === 'ready' && rows.length === 0 && (
-                <p className="m-0 py-4 text-sm text-muted-foreground">{t('uploads.empty')}</p>
-            )}
 
-            {rows.length > 0 && (
-                <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                    {rows.map((row) => (
-                        <UploadRow
-                            key={row.id}
-                            upload={row}
-                            onContinue={(upload) => {
-                                setResume(upload);
-                                setOpening((n) => n + 1);
-                                setSheetOpen(true);
-                            }}
-                            onWithdraw={setWithdrawing}
-                            onRead={setReading}
-                        />
-                    ))}
-                </ul>
-            )}
-            {/* Under the rows, where the next page will land. */}
-            {load === 'loading' && (
-                <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
-            )}
-            {load === 'ready' && hasMore && (
-                <Button
-                    variant="outline"
-                    className="self-start"
-                    onClick={() => {
-                        // Loading first: the button goes until the page lands,
-                        // so a second click cannot skip it.
-                        setLoad('loading');
-                        setPage((n) => n + 1);
-                    }}
-                >
-                    {t('uploads.more')}
-                </Button>
-            )}
+                {load === 'error' && (
+                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                        <p role="alert" className="m-0 text-destructive">
+                            {t('uploads.loadError')}
+                        </p>
+                        <Button variant="outline" size="sm" onClick={reload}>
+                            {t('uploads.retry')}
+                        </Button>
+                    </div>
+                )}
+                {load === 'ready' && rows.length === 0 && (
+                    <p className="m-0 py-4 text-sm text-muted-foreground">{t('uploads.empty')}</p>
+                )}
 
-            <UploadSheet
-                key={opening}
-                open={sheetOpen}
-                onOpenChange={setSheetOpen}
-                resume={resume}
-                onChanged={reload}
-            />
-
-            <ResponsiveSheet
-                open={withdrawing !== null}
-                onOpenChange={(open) => !open && setWithdrawing(null)}
-                title={t('uploads.withdrawTitle')}
-                description={t('uploads.withdrawText')}
-                closeLabel={t('uploads.sheet.close')}
-                dialogClassName="sm:max-w-md"
-                primary={
-                    <Button variant="destructive" disabled={busy} onClick={() => void withdraw()}>
-                        {t('uploads.withdraw')}
+                {rows.length > 0 && (
+                    <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                        {rows.map((row) => (
+                            <UploadRow
+                                key={row.id}
+                                upload={row}
+                                onContinue={(upload) => {
+                                    setResume(upload);
+                                    setOpening((n) => n + 1);
+                                    setSheetOpen(true);
+                                }}
+                                onWithdraw={setWithdrawing}
+                                onRead={setReading}
+                            />
+                        ))}
+                    </ul>
+                )}
+                {/* Under the rows, where the next page will land. */}
+                {load === 'loading' && (
+                    <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
+                )}
+                {load === 'ready' && hasMore && (
+                    <Button
+                        variant="outline"
+                        className="self-start"
+                        onClick={() => {
+                            // Loading first: the button goes until the page lands,
+                            // so a second click cannot skip it.
+                            setLoad('loading');
+                            setPage((n) => n + 1);
+                        }}
+                    >
+                        {t('uploads.more')}
                     </Button>
-                }
-                secondary={
-                    <Button variant="outline" onClick={() => setWithdrawing(null)}>
-                        {t('uploads.sheet.cancel')}
-                    </Button>
-                }
-            />
+                )}
 
-            <BookPreviewDialog
-                open={reading !== null}
-                bookId={reading ? reading.id : null}
-                bookLang={reading?.meta?.lang}
-                client={client}
-                onClose={() => setReading(null)}
-            />
+                <UploadSheet
+                    key={opening}
+                    open={sheetOpen}
+                    onOpenChange={setSheetOpen}
+                    resume={resume}
+                    onChanged={reload}
+                />
+
+                <ResponsiveSheet
+                    open={withdrawing !== null}
+                    onOpenChange={(open) => !open && setWithdrawing(null)}
+                    title={t('uploads.withdrawTitle')}
+                    description={t('uploads.withdrawText')}
+                    closeLabel={t('uploads.sheet.close')}
+                    dialogClassName="sm:max-w-md"
+                    primary={
+                        <Button
+                            variant="destructive"
+                            disabled={busy}
+                            onClick={() => void withdraw()}
+                        >
+                            {t('uploads.withdraw')}
+                        </Button>
+                    }
+                    secondary={
+                        <Button variant="outline" onClick={() => setWithdrawing(null)}>
+                            {t('uploads.sheet.cancel')}
+                        </Button>
+                    }
+                />
+
+                <BookPreviewDialog
+                    open={reading !== null}
+                    bookId={reading ? reading.id : null}
+                    bookLang={reading?.meta?.lang}
+                    client={client}
+                    onClose={() => setReading(null)}
+                />
+            </div>
         </div>
     );
 };

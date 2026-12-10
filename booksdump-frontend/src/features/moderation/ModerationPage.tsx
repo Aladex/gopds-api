@@ -8,6 +8,8 @@ import ModerationDetail from '@/features/moderation/ModerationDetail';
 import RequestQueue, { MODERATION_REQUESTS_PATH } from '@/features/moderation/RequestQueue';
 import { useUploadsAccess } from '@/features/uploads/uploadsAccess';
 import { useRequestsAvailable } from '@/features/requests/useRequestsAvailable';
+import { CONTENT_COLUMN } from '@/shared/layout/breakpoints';
+import { cn } from '@/shared/lib/utils';
 
 /** One detail per upload: a link to another upload starts it afresh. */
 const DetailByID: React.FC = () => {
@@ -52,19 +54,26 @@ const ModerationPage: React.FC = () => {
     const first = uploadsOpen ? MODERATION_UPLOADS_PATH : MODERATION_REQUESTS_PATH;
 
     return (
-        <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 p-4">
-            <h1 className="text-xl leading-7 font-semibold">{t('moderation.title')}</h1>
-            <PageTabs label={t('uploads.tabsLabel')} pathname={pathname} tabs={tabs} />
-            <Routes>
-                {uploadsOpen && <Route path="uploads" element={<ModerationQueue />} />}
-                {uploadsOpen && <Route path="uploads/:id" element={<DetailByID />} />}
-                {/* A link to the requests waits for their answer, rather than
+        // The site's content column, so the page lines up with the section row;
+        // the admin panel keeps its own wider one.
+        <div className="p-4">
+            <div className={cn(CONTENT_COLUMN, 'flex flex-col gap-4')}>
+                <h1 className="text-xl leading-7 font-semibold">{t('moderation.title')}</h1>
+                <PageTabs label={t('uploads.tabsLabel')} pathname={pathname} tabs={tabs} />
+                <Routes>
+                    {uploadsOpen && <Route path="uploads" element={<ModerationQueue />} />}
+                    {uploadsOpen && <Route path="uploads/:id" element={<DetailByID />} />}
+                    {/* A link to the requests waits for their answer, rather than
                     landing on the uploads before the server has said. */}
-                {(requests.available || !requests.known) && (
-                    <Route path="requests" element={requests.available ? <RequestQueue /> : null} />
-                )}
-                <Route path="*" element={<Navigate to={first} replace />} />
-            </Routes>
+                    {(requests.available || !requests.known) && (
+                        <Route
+                            path="requests"
+                            element={requests.available ? <RequestQueue /> : null}
+                        />
+                    )}
+                    <Route path="*" element={<Navigate to={first} replace />} />
+                </Routes>
+            </div>
         </div>
     );
 };

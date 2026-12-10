@@ -27,6 +27,8 @@ import {
     useRequestsAvailable,
 } from '@/features/requests/useRequestsAvailable';
 import { ago } from '@/features/uploads/uploadText';
+import { CONTENT_COLUMN } from '@/shared/layout/breakpoints';
+import { cn } from '@/shared/lib/utils';
 
 type Load = 'loading' | 'ready' | 'error' | 'closed';
 
@@ -246,67 +248,72 @@ const MyRequestsTab: React.FC = () => {
     const rows = page?.items ?? [];
 
     return (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-            <OwnPagesHeader />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-sm text-muted-foreground">
-                    {page &&
-                        t('requests.mine.openCount', {
-                            count: page.open_own,
-                            limit: page.open_limit,
-                        })}
-                </span>
-                <Button variant="outline" size="sm" onClick={() => setAsking((n) => n + 1)}>
-                    <ShoppingCart aria-hidden="true" />
-                    {t('requests.mine.new')}
-                </Button>
-            </div>
-
-            {load === 'error' && (
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                    <p role="alert" className="m-0 text-destructive">
-                        {t('requests.loadError')}
-                    </p>
-                    <Button variant="outline" size="sm" onClick={reload}>
-                        {t('requests.retry')}
+        // The site's content column, so the page lines up with the section row.
+        <div className="p-4">
+            <div className={cn(CONTENT_COLUMN, 'flex flex-col gap-4')}>
+                <OwnPagesHeader />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm text-muted-foreground">
+                        {page &&
+                            t('requests.mine.openCount', {
+                                count: page.open_own,
+                                limit: page.open_limit,
+                            })}
+                    </span>
+                    <Button variant="outline" size="sm" onClick={() => setAsking((n) => n + 1)}>
+                        <ShoppingCart aria-hidden="true" />
+                        {t('requests.mine.new')}
                     </Button>
                 </div>
-            )}
-            {load === 'loading' && (
-                <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
-            )}
-            {load === 'ready' && rows.length === 0 && (
-                <p className="m-0 py-4 text-sm text-muted-foreground">{t('requests.mine.empty')}</p>
-            )}
 
-            {rows.length > 0 && (
-                <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                    {rows.map((row) => (
-                        <MyRequestRow
-                            key={row.id}
-                            request={row}
-                            rows={rows}
-                            withdrawn={withdrawn.has(row.id)}
-                            onWithdraw={onWithdraw}
-                            onRead={setReading}
-                        />
-                    ))}
-                </ul>
-            )}
+                {load === 'error' && (
+                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                        <p role="alert" className="m-0 text-destructive">
+                            {t('requests.loadError')}
+                        </p>
+                        <Button variant="outline" size="sm" onClick={reload}>
+                            {t('requests.retry')}
+                        </Button>
+                    </div>
+                )}
+                {load === 'loading' && (
+                    <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
+                )}
+                {load === 'ready' && rows.length === 0 && (
+                    <p className="m-0 py-4 text-sm text-muted-foreground">
+                        {t('requests.mine.empty')}
+                    </p>
+                )}
 
-            {asking > 0 && (
-                <RequestSheet
-                    key={asking}
-                    open
-                    onOpenChange={(open) => !open && setAsking(0)}
-                    onDone={reload}
+                {rows.length > 0 && (
+                    <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                        {rows.map((row) => (
+                            <MyRequestRow
+                                key={row.id}
+                                request={row}
+                                rows={rows}
+                                withdrawn={withdrawn.has(row.id)}
+                                onWithdraw={onWithdraw}
+                                onRead={setReading}
+                            />
+                        ))}
+                    </ul>
+                )}
+
+                {asking > 0 && (
+                    <RequestSheet
+                        key={asking}
+                        open
+                        onOpenChange={(open) => !open && setAsking(0)}
+                        onDone={reload}
+                    />
+                )}
+                <BookPreviewDialog
+                    open={reading !== null}
+                    bookId={reading?.book_id ?? null}
+                    onClose={() => setReading(null)}
                 />
-            )}
-            <BookPreviewDialog
-                open={reading !== null}
-                bookId={reading?.book_id ?? null}
-                onClose={() => setReading(null)}
-            />
+            </div>
         </div>
     );
 };

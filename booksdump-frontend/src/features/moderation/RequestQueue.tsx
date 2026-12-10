@@ -16,6 +16,7 @@ import {
     type ModerationState,
 } from '@/api/moderationRequests';
 import { OPEN_STATUSES } from '@/api/requests';
+import { getLanguageInfo, isLanguageSupported } from '@/shared/lib/languageUtils';
 import RowMenu from '@/features/requests/RowMenu';
 import { authorOrNone, day } from '@/features/requests/requestText';
 import { ago, catalogBookPath } from '@/features/uploads/uploadText';
@@ -327,6 +328,17 @@ const QueueCard: React.FC<{ item: ModerationRequest }> = ({ item }) => {
                     >
                         {authorOrNone(t, request.author)}
                     </span>
+                    {/* Its own line under the author (review 10.12: inline, it
+                        ran into «Автор не указан»). */}
+                    {request.lang && (
+                        <p className="m-0 text-sm text-muted-foreground">
+                            {t('moderation.requests.lang', {
+                                name: isLanguageSupported(request.lang)
+                                    ? getLanguageInfo(request.lang).name
+                                    : request.lang,
+                            })}
+                        </p>
+                    )}
                 </div>
                 {request.status === 'claimed' && request.claimed_by && (
                     <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -542,7 +554,7 @@ const RequestQueue: React.FC = () => {
     return (
         <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <p className="m-0 text-sm text-muted-foreground">
+                <p className="m-0 max-w-prose text-sm text-muted-foreground">
                     {t('moderation.requests.intro')}
                 </p>
                 <Tabs value={state} onValueChange={choose}>

@@ -29,12 +29,18 @@ vi.mock('@/features/requests/useRequestsAvailable', () => ({
     useRequestsAvailable: () => access.state,
     refreshRequestsAccess: access.refresh,
 }));
+const auth = vi.hoisted(() => ({ booksLang: 'ru' }));
 vi.mock('@/context/AuthContext', () => ({
-    useAuth: () => ({ user: { username: 'irina_k', is_moderator: false } }),
+    useAuth: () => ({
+        user: { username: 'irina_k', is_moderator: false, books_lang: auth.booksLang },
+    }),
 }));
 vi.mock('@/features/catalogue/BookPreviewDialog', () => ({
     default: ({ open, bookId }: { open: boolean; bookId: number | null }) =>
         open ? <div role="dialog" aria-label={`reader ${String(bookId)}`} /> : null,
+}));
+vi.mock('@/context/SearchBarContext', () => ({
+    useSearchBar: () => ({ languages: ['ru', 'en', 'uk'] }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
@@ -66,9 +72,18 @@ const nothingFound = {
 };
 
 describe('RequestSheet', () => {
+    beforeAll(() => {
+        // Radix Select asks the DOM for pointer capture and scrolling, which
+        // jsdom does not implement; the catalogue's tests shim them alike.
+        Element.prototype.hasPointerCapture ??= () => false;
+        Element.prototype.releasePointerCapture ??= () => undefined;
+        Element.prototype.scrollIntoView ??= () => undefined;
+    });
+
     beforeEach(async () => {
         vi.clearAllMocks();
         access.state = { available: true, known: true, summary: summary() };
+        auth.booksLang = 'ru';
         await act(() => i18n.changeLanguage('ru'));
     });
 
@@ -100,7 +115,7 @@ describe('RequestSheet', () => {
         ).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Я тоже жду' }));
 
-        expect(api.check).toHaveBeenCalledWith('Оккульттрегер', 'Алексей Сальников');
+        expect(api.check).toHaveBeenCalledWith('Оккульттрегер', 'Алексей Сальников', 'ru');
         expect(api.vote).toHaveBeenCalledWith(publicRequest().id, {
             link: 'litres.ru/book/1',
             comment: 'издание 2023 года',
@@ -150,6 +165,7 @@ describe('RequestSheet', () => {
             author: 'Владимир Сорокин',
             link: '',
             comment: '',
+            lang: 'ru',
             saw_book_ids: [41, 42],
         });
     });
@@ -166,10 +182,86 @@ describe('RequestSheet', () => {
                 author: '',
                 link: '',
                 comment: '',
+                lang: 'ru',
             }),
         );
         await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
         expect(access.refresh).toHaveBeenCalled();
+    });
+
+    // Dogfood 10.12: a Russian reader asked for «Flatland», and the request
+    // was Russian, so the English book could never be found for it.
+    it('asks in the reader’s books language unless another is chosen', async () => {
+        api.check.mockResolvedValue(nothingFound);
+        api.createRequest.mockResolvedValue({ result: 'created', request: ownRequest() });
+        renderSheet();
+        const language = screen.getByRole('combobox', { name: 'Язык' });
+        expect(language).toHaveTextContent('Русский');
+        await fill('Flatland', 'Edwin Abbott');
+        await userEvent.click(language);
+        await userEvent.click(await screen.findByRole('option', { name: 'English' }));
+        expect(language).toHaveTextContent('English');
+        await userEvent.click(screen.getByRole('button', { name: 'Отправить заявку' }));
+        await vi.waitFor(() =>
+            expect(api.createRequest).toHaveBeenCalledWith({
+                title: 'Flatland',
+                author: 'Edwin Abbott',
+                link: '',
+                comment: '',
+                lang: 'en',
+            }),
+        );
+        expect(api.check).toHaveBeenCalledWith('Flatland', 'Edwin Abbott', 'en');
+    });
+
+    // Review 10.12: «Показать на всех языках» stores the catalogue filter
+    // 'all' as the books language; it is no language to buy a book in.
+    it('asks a reader of all languages in the interface language, never in «all»', async () => {
+        auth.booksLang = 'all';
+        api.check.mockResolvedValue(nothingFound);
+        api.createRequest.mockResolvedValue({ result: 'created', request: ownRequest() });
+        renderSheet();
+        const language = screen.getByRole('combobox', { name: 'Язык' });
+        expect(language).toHaveTextContent('Русский');
+        await userEvent.click(language);
+        expect(
+            (await screen.findAllByRole('option')).map((option) => option.textContent),
+        ).not.toContain('all');
+        await userEvent.keyboard('{Escape}');
+        await fill('Улитка на склоне');
+        await userEvent.click(screen.getByRole('button', { name: 'Отправить заявку' }));
+        await vi.waitFor(() =>
+            expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({ lang: 'ru' })),
+        );
+        expect(api.check).toHaveBeenCalledWith('Улитка на склоне', '', 'ru');
+    });
+
+    it('puts a concrete books language before the interface one', () => {
+        auth.booksLang = 'en';
+        renderSheet();
+        expect(screen.getByRole('combobox', { name: 'Язык' })).toHaveTextContent('English');
+    });
+
+    it('follows the interface language for a reader of all languages', async () => {
+        auth.booksLang = 'all';
+        await act(() => i18n.changeLanguage('en'));
+        renderSheet();
+        expect(screen.getByRole('combobox', { name: 'Language' })).toHaveTextContent('English');
+    });
+
+    it('puts a refused language at its field', async () => {
+        api.check.mockRejectedValue(
+            new ApiError('invalid', 422, {
+                body: { error: 'invalid', fields: { lang: 'bad_lang' } },
+            }),
+        );
+        renderSheet();
+        await fill('Flatland');
+        await userEvent.click(screen.getByRole('button', { name: 'Отправить заявку' }));
+        const language = screen.getByRole('combobox', { name: 'Язык' });
+        expect(await screen.findByText('Такого языка нет в списке')).toBeInTheDocument();
+        expect(language).toHaveAttribute('aria-invalid', 'true');
+        expect(language).toHaveAccessibleDescription('Такого языка нет в списке');
     });
 
     it('puts the server’s field errors at their fields', async () => {

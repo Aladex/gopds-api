@@ -327,6 +327,23 @@ describe('RequestQueue', () => {
         expect(within(item).getByText(/Если можно, издание 2023 года\./)).toBeInTheDocument();
     });
 
+    // Dogfood 10.12: the language is the reader's choice now, and a
+    // moderator buying the book has to know which edition is meant.
+    it('names the language each request is in', async () => {
+        const items = [
+            moderationRequest({ id: 'en-1', title: 'Flatland', lang: 'en' }),
+            moderationRequest({ id: 'ru-1', title: 'Оккульттрегер', lang: 'ru' }),
+        ];
+        api.listModerationRequests.mockResolvedValue({
+            items,
+            counts: { open: 2, closed: 0, queue: 2 },
+        });
+        api.getModerationRequest.mockImplementation(async (id) => items.find((x) => x.id === id)!);
+        renderQueue();
+        expect(within(await card('Flatland')).getByText('Язык: English')).toBeInTheDocument();
+        expect(within(await card('Оккульттрегер')).getByText('Язык: Русский')).toBeInTheDocument();
+    });
+
     it('keeps the next page in flight instead of skipping it on a second click', async () => {
         const items = Array.from({ length: 20 }, (_, i) =>
             moderationRequest({ id: `queue-${i}`, title: `Queue ${i}` }),

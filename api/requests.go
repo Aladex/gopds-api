@@ -16,6 +16,7 @@ import (
 	"gopds-api/internal/authornorm"
 	"gopds-api/internal/requestmatch"
 	"gopds-api/internal/requesttext"
+	"gopds-api/internal/uploadgate"
 	"gopds-api/logging"
 	"gopds-api/middlewares"
 	"gopds-api/models"
@@ -69,6 +70,7 @@ const (
 	fieldEmpty    = "empty"
 	fieldTooLong  = "too_long"
 	fieldBadLink  = "bad_link"
+	fieldBadLang  = "bad_lang"
 	resultJoined  = "joined"
 	resultCreated = "created"
 )
@@ -426,6 +428,9 @@ type requestForm struct {
 	Link    string  `json:"link"`
 	Comment string  `json:"comment"`
 	SawBook []int64 `json:"saw_book_ids"`
+	// Lang is the language the reader wants the book in; empty means their
+	// books language.
+	Lang string `json:"lang"`
 }
 
 // clean cleans the form's fields, answering 422 when any is refused.
@@ -446,6 +451,9 @@ func (f *requestForm) clean(c *gin.Context) bool {
 	}
 	if len(f.SawBook) > catalogHitLimit {
 		fields["saw_book_ids"] = fieldTooLong
+	}
+	if f.Lang = strings.ToLower(strings.TrimSpace(f.Lang)); f.Lang != "" && !uploadgate.KnownLanguage(f.Lang) {
+		fields["lang"] = fieldBadLang
 	}
 	if len(fields) > 0 {
 		fieldErrors(c, fields)
@@ -484,7 +492,7 @@ func (h *RequestsAPI) check(c *gin.Context) {
 		return
 	}
 	ctx, user := c.Request.Context(), c.GetInt64("user_id")
-	lang, err := database.UserBooksLang(ctx, h.db, user)
+	lang, err := h.requestLang(ctx, user, f)
 	if err != nil {
 		requestError(c, err)
 		return
@@ -588,11 +596,36 @@ func (h *RequestsAPI) create(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{jsonKeyResult: resultCreated, jsonKeyRequest: view})
 }
 
+// fallbackRequestLang is the language of a request when neither the form
+// nor the reader names one: the library's own language.
+const fallbackRequestLang = "ru"
+
+// requestLang is the language a request is in: the form's, else the
+// caller's books language (dogfood 10.12: a reader asks for books in other
+// languages than the one they browse in). A books language that is no
+// language, such as the catalog filter "all" (review 10.12) or none, gives
+// way to the interface language, then to the library's.
+func (h *RequestsAPI) requestLang(ctx context.Context, user int64, f *requestForm) (string, error) {
+	if f.Lang != "" {
+		return f.Lang, nil
+	}
+	books, iface, err := database.UserLanguages(ctx, h.db, user)
+	if err != nil {
+		return "", err
+	}
+	for _, lang := range []string{books, iface} {
+		if uploadgate.KnownLanguage(lang) {
+			return lang, nil
+		}
+	}
+	return fallbackRequestLang, nil
+}
+
 // file builds the create from the cleaned form and runs it: the language is
-// the caller's books language now (Q4), the persons resolve to author
+// the form's or the caller's books language, the persons resolve to author
 // entities on the pool.
 func (h *RequestsAPI) file(ctx context.Context, user int64, f *requestForm) (*models.Request, bool, error) {
-	lang, err := database.UserBooksLang(ctx, h.db, user)
+	lang, err := h.requestLang(ctx, user, f)
 	if err != nil {
 		return nil, false, err
 	}

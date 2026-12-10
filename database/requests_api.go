@@ -75,15 +75,17 @@ func ListOpenRequests(ctx context.Context, db pg.DBI) ([]models.Request, error) 
 	return out, nil
 }
 
-// UserBooksLang is the user's books language, the language a request they
-// file asks for (Q4); empty when they have none or no longer exist.
-func UserBooksLang(ctx context.Context, db pg.DBI, userID int64) (string, error) {
-	var lang string
-	if _, err := db.QueryOneContext(ctx, pg.Scan(&lang), `SELECT coalesce(
-		(SELECT books_lang FROM auth_user WHERE id = ?), '')`, userID); err != nil {
-		return "", fmt.Errorf("reading the books language: %w", err)
+// UserLanguages is the user's books and interface languages, the ones a
+// request they file without a language falls back to (Q4); each is empty
+// when unset or when the user no longer exists, and the books language may be
+// the catalog filter AllLanguages.
+func UserLanguages(ctx context.Context, db pg.DBI, userID int64) (books, iface string, err error) {
+	if _, err := db.QueryOneContext(ctx, pg.Scan(&books, &iface), `SELECT
+		coalesce((SELECT books_lang FROM auth_user WHERE id = ?0), ''),
+		coalesce((SELECT interface_lang FROM auth_user WHERE id = ?0), '')`, userID); err != nil {
+		return "", "", fmt.Errorf("reading the user's languages: %w", err)
 	}
-	return lang, nil
+	return books, iface, nil
 }
 
 // GetOwnRequest is one request as the user's own list shows it;

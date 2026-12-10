@@ -12,7 +12,10 @@ import { Button } from '@/shared/ui/button';
 import { Field } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
 import { Textarea } from '@/shared/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { getLanguageInfo, isLanguageSupported } from '@/shared/lib/languageUtils';
 import { useAuth } from '@/context/AuthContext';
+import { useSearchBar } from '@/context/SearchBarContext';
 import { isApiError } from '@/api/errors';
 import {
     check,
@@ -49,6 +52,9 @@ type RequestSheetProps = {
     query?: string;
 };
 
+// The library's own language, the server's last resort too.
+const FALLBACK_LANG = 'ru';
+
 /**
  * RequestSheet is «Попросить купить» (mockups s4, s5, s5b), in the app's
  * dialog-or-sheet. Before anything is filed the form is checked: a book
@@ -72,6 +78,20 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
     const [author, setAuthor] = useState('');
     const [link, setLink] = useState('');
     const [comment, setComment] = useState('');
+    // The language of the book wanted: the reader's books language unless
+    // they choose another, from the library's languages as the upload
+    // draft offers them. Only real languages: a books language of «all»
+    // (the catalogue filter, review 10.12) gives way to the interface
+    // language, then to the library's own.
+    const { languages } = useSearchBar();
+    const [lang, setLang] = useState(
+        () =>
+            [user?.books_lang, i18n.language?.split('-')[0]].find(
+                (code): code is string => !!code && isLanguageSupported(code),
+            ) ?? FALLBACK_LANG,
+    );
+    const offered = Array.from(new Set([lang, ...languages])).filter(isLanguageSupported);
+    const languageName = (code: string) => getLanguageInfo(code).name;
     const [stage, setStage] = useState<Stage>({ kind: 'form' });
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [limit, setLimit] = useState<Limit>(null);
@@ -87,6 +107,7 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
         author: author.trim(),
         link: link.trim(),
         comment: comment.trim(),
+        ...(lang ? { lang } : {}),
     });
 
     const finish = (key: string) => {
@@ -147,7 +168,7 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
         setLimit(null);
         setBusy(true);
         try {
-            const answer = await check(form().title, form().author);
+            const answer = await check(form().title, form().author, form().lang);
             if (answer.request) {
                 setStage({ kind: 'waiting', request: answer.request });
             } else if (answer.catalog.length > 0) {
@@ -287,6 +308,30 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
                             aria-describedby={described('author')}
                             onChange={(event) => setAuthor(event.target.value)}
                         />
+                    </Field>
+                    <Field
+                        id={`${id}-lang`}
+                        label={t('requests.form.lang')}
+                        error={errorOf('lang')}
+                    >
+                        <Select value={lang} onValueChange={setLang}>
+                            <SelectTrigger
+                                id={`${id}-lang`}
+                                aria-label={t('requests.form.lang')}
+                                aria-invalid={errors.lang ? true : undefined}
+                                aria-describedby={described('lang')}
+                                className="w-full"
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {offered.map((code) => (
+                                    <SelectItem key={code} value={code}>
+                                        {languageName(code)}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </Field>
                     <Field
                         id={`${id}-link`}

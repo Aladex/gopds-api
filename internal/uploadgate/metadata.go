@@ -158,6 +158,10 @@ func fourDigits(s string) bool {
 	return s != "0000"
 }
 
+// KnownLanguage reports whether code is an ISO 639-1 language code, the
+// list an upload's language is checked against; book requests use it too.
+func KnownLanguage(code string) bool { return iso6391[code] }
+
 var iso6391 = func() map[string]bool {
 	const codes = "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy " +
 		"da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz " +

@@ -15,6 +15,8 @@ import {
     refreshRequestsAccess,
     useRequestsAvailable,
 } from '@/features/requests/useRequestsAvailable';
+import { CONTENT_COLUMN } from '@/shared/layout/breakpoints';
+import { cn } from '@/shared/lib/utils';
 
 export const REQUESTS_PATH = '/requests';
 
@@ -116,91 +118,110 @@ const RequestsPage: React.FC = () => {
             : t('requests.tabCount', { label: t(`requests.tab.${key}`), count: counts[key] });
 
     return (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4">
-            <h1 className="sr-only">{t('requests.section')}</h1>
-            <p className="m-0 text-[15px] leading-[22px]">{t('requests.intro')}</p>
-            <Tabs value={tab} onValueChange={choose}>
-                <TabsList aria-label={t('requests.tabsLabel')}>
-                    {REQUEST_TABS.map((key) => (
-                        <TabsTrigger key={key} value={key}>
-                            {label(key)}
-                        </TabsTrigger>
-                    ))}
-                </TabsList>
-                <Button
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => {
-                        setOpening((n) => n + 1);
-                        setAsking(true);
-                    }}
-                >
-                    <ShoppingCart aria-hidden="true" />
-                    {t('requests.ask')}
-                </Button>
-                <TabsContent value={tab} className="flex flex-col gap-3">
-                    {tab === 'appeared' && (
-                        <p className="m-0 text-[13px] text-muted-foreground">
-                            {t('requests.lastMonth')}
+        // The site's content column, so the page lines up with the section row.
+        <div className="p-4">
+            <div className={cn(CONTENT_COLUMN, 'flex flex-col gap-3')}>
+                {/* From 601px the page reads like its sibling /uploads: the
+                    heading, the tabs under it, then the intro with the action
+                    at the right. A phone keeps the intro, the tabs and a
+                    full-width action, stacked in that order. */}
+                <h1 className="sr-only min-[601px]:not-sr-only min-[601px]:m-0 min-[601px]:text-xl min-[601px]:leading-7 min-[601px]:font-semibold">
+                    {t('requests.section')}
+                </h1>
+                <Tabs value={tab} onValueChange={choose}>
+                    <TabsList
+                        aria-label={t('requests.tabsLabel')}
+                        // Full width on a phone; from 601px only as wide as its labels.
+                        className="min-[601px]:w-fit"
+                    >
+                        {REQUEST_TABS.map((key) => (
+                            <TabsTrigger key={key} value={key}>
+                                {label(key)}
+                            </TabsTrigger>
+                        ))}
+                    </TabsList>
+                    {/* A row from 601px; on a phone its box drops out and the
+                        intro moves above the tabs. */}
+                    <div className="contents min-[601px]:flex min-[601px]:items-center min-[601px]:justify-between min-[601px]:gap-3">
+                        <p className="order-first m-0 max-w-prose text-[15px] leading-[22px] min-[601px]:order-none">
+                            {t('requests.intro')}
                         </p>
-                    )}
-                    {load === 'error' && (
-                        <div className="flex flex-wrap items-center gap-3 text-sm">
-                            <p role="alert" className="m-0 text-destructive">
-                                {t('requests.loadError')}
-                            </p>
-                            <Button variant="outline" size="sm" onClick={reload}>
-                                {t('requests.retry')}
-                            </Button>
-                        </div>
-                    )}
-                    {load === 'ready' && rows.length === 0 && (
-                        <p className="m-0 py-4 text-sm text-muted-foreground">
-                            {t(`requests.empty.${tab}`)}
-                        </p>
-                    )}
-                    {rows.length > 0 && (
-                        <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                            {rows.map((row) => (
-                                <Row
-                                    key={row.id}
-                                    request={row}
-                                    canUpload={canUpload}
-                                    onChange={replace}
-                                    onGone={drop}
-                                    onDecided={reload}
-                                />
-                            ))}
-                        </ul>
-                    )}
-                    {/* Under the rows, where the next page will land. */}
-                    {load === 'loading' && (
-                        <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
-                    )}
-                    {load === 'ready' && hasMore && (
                         <Button
                             variant="outline"
-                            className="self-start"
+                            className="w-full min-[601px]:w-auto min-[601px]:flex-none"
                             onClick={() => {
-                                // Loading first: the button goes until the page
-                                // lands, so a second click cannot skip it.
-                                setLoad('loading');
-                                setPage((n) => n + 1);
+                                setOpening((n) => n + 1);
+                                setAsking(true);
                             }}
                         >
-                            {t('requests.more')}
+                            <ShoppingCart aria-hidden="true" />
+                            {t('requests.ask')}
                         </Button>
-                    )}
-                </TabsContent>
-            </Tabs>
-            {opening > 0 && (
-                <RequestSheet
-                    key={opening}
-                    open={asking}
-                    onOpenChange={setAsking}
-                    onDone={reload}
-                />
-            )}
+                    </div>
+                    <TabsContent value={tab} className="flex flex-col gap-3">
+                        {tab === 'appeared' && (
+                            <p className="m-0 text-[13px] text-muted-foreground">
+                                {t('requests.lastMonth')}
+                            </p>
+                        )}
+                        {load === 'error' && (
+                            <div className="flex flex-wrap items-center gap-3 text-sm">
+                                <p role="alert" className="m-0 text-destructive">
+                                    {t('requests.loadError')}
+                                </p>
+                                <Button variant="outline" size="sm" onClick={reload}>
+                                    {t('requests.retry')}
+                                </Button>
+                            </div>
+                        )}
+                        {load === 'ready' && rows.length === 0 && (
+                            <p className="m-0 py-4 text-sm text-muted-foreground">
+                                {t(`requests.empty.${tab}`)}
+                            </p>
+                        )}
+                        {rows.length > 0 && (
+                            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                                {rows.map((row) => (
+                                    <Row
+                                        key={row.id}
+                                        request={row}
+                                        canUpload={canUpload}
+                                        onChange={replace}
+                                        onGone={drop}
+                                        onDecided={reload}
+                                    />
+                                ))}
+                            </ul>
+                        )}
+                        {/* Under the rows, where the next page will land. */}
+                        {load === 'loading' && (
+                            <p className="m-0 text-sm text-muted-foreground">{t('loading')}</p>
+                        )}
+                        {load === 'ready' && hasMore && (
+                            <Button
+                                variant="outline"
+                                className="self-start"
+                                onClick={() => {
+                                    // Loading first: the button goes until the page
+                                    // lands, so a second click cannot skip it.
+                                    setLoad('loading');
+                                    setPage((n) => n + 1);
+                                }}
+                            >
+                                {t('requests.more')}
+                            </Button>
+                        )}
+                    </TabsContent>
+                </Tabs>
+                {opening > 0 && (
+                    <RequestSheet
+                        key={opening}
+                        open={asking}
+                        onOpenChange={setAsking}
+                        onDone={reload}
+                    />
+                )}
+            </div>
         </div>
     );
 };
