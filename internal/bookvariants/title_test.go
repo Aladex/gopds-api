@@ -138,3 +138,18 @@ func TestNormalizeTitleSeparatesVolumesAndForms(t *testing.T) {
 		}
 	}
 }
+
+// The bare title is the title without the tags NormalizeTitle strips, its
+// case and letters untouched; a title that is only a tag keeps it.
+func TestBareTitle(t *testing.T) {
+	for raw, want := range map[string]string{
+		"Мастер и Маргарита [СИ]":          "Мастер и Маргарита",
+		"  Мастер   и Маргарита [litres] ": "Мастер и Маргарита", //nolint:misspell // a catalog tag
+		"Мастер и Маргарита (сборник)":     "Мастер и Маргарита (сборник)",
+		"[СИ]": "[СИ]",
+	} {
+		if got := BareTitle(raw); got != want {
+			t.Errorf("BareTitle(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

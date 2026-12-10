@@ -110,7 +110,23 @@ func adjectiveSet(stems []string, words ...string) map[string]bool {
 // read as е, letters and digits kept, every run of anything else one space.
 // Round brackets are text like any other.
 func NormalizeTitle(raw string) (key string, tags []string, groupable bool) {
-	title := strings.Join(strings.Fields(raw), " ")
+	title, tags := stripTrailingTags(raw)
+	key = fold(title)
+	return key, tags, key != "" && !junkTitles[key] && !onlySourceTag(title)
+}
+
+// BareTitle is the title with the trailing tags NormalizeTitle strips taken
+// off, spaces collapsed, and nothing else changed: the text a catalog lookup
+// by the title's beginning searches for.
+func BareTitle(raw string) string {
+	title, _ := stripTrailingTags(raw)
+	return title
+}
+
+// stripTrailingTags strips the trailing square-bracket tags of raw and returns
+// what is left, and the tags in title order.
+func stripTrailingTags(raw string) (title string, tags []string) {
+	title = strings.Join(strings.Fields(raw), " ")
 	for {
 		m := trailingBracket.FindStringSubmatchIndex(title)
 		if m == nil {
@@ -128,8 +144,7 @@ func NormalizeTitle(raw string) (key string, tags []string, groupable bool) {
 	for i, j := 0, len(tags)-1; i < j; i, j = i+1, j-1 {
 		tags[i], tags[j] = tags[j], tags[i]
 	}
-	key = fold(title)
-	return key, tags, key != "" && !junkTitles[key] && !onlySourceTag(title)
+	return title, tags
 }
 
 // onlySourceTag says whether the title is one bracket that names a source:

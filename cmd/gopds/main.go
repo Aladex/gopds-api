@@ -57,10 +57,18 @@ func main() {
 // parser may never see config.yaml, which carries the JWT secret and every
 // credential.
 func subcommand(args []string) (code int, handled bool) {
-	if len(args) <= 1 || args[1] != uploadparser.Command {
+	if len(args) <= 1 {
 		return 0, false
 	}
-	return uploadparser.Main(args[2:]), true
+	switch args[1] {
+	case uploadparser.Command:
+		return uploadparser.Main(args[2:]), true
+	case uploadCoordinatorCommand:
+		// The coordinator has a configuration of its own: the database and
+		// the uploads key, never the site's secrets.
+		return runUploadCoordinator(), true
+	}
+	return 0, false
 }
 
 // run is the whole server lifetime. Its exit code goes to os.Exit only after
@@ -137,6 +145,7 @@ func run() (code int) {
 	route := gin.New()
 	setupMiddleware(route)
 	setupRoutes(route, cfg.Donate, searchService, db, cfg.Authors)
+	setupUploadRoutes(route, newUploadIntake(db, &cfg.Uploads))
 
 	return serveUntilShutdown(route)
 }

@@ -323,3 +323,18 @@ func StaleReservations(ctx context.Context, db pg.DBI, olderThan time.Duration) 
 	}
 	return out, nil
 }
+
+// ReleasedObjectsByKey lists the released ledger rows among the object names
+// keys: the daily pass reconciles them, so a PUT that landed after its row was
+// released is charged again.
+func ReleasedObjectsByKey(ctx context.Context, db pg.DBI, keys []string) ([]int64, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	var ids []int64
+	if _, err := db.QueryContext(ctx, &ids, `SELECT id FROM book_upload_object
+		WHERE state = 'released' AND object_key = ANY (?) ORDER BY id`, pg.Array(keys)); err != nil {
+		return nil, fmt.Errorf("finding released upload objects: %w", err)
+	}
+	return ids, nil
+}

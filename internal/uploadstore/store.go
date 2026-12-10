@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"gopds-api/internal/objectstore"
 )
@@ -149,4 +150,20 @@ func (s *Store) Stream(ctx context.Context, key string, w io.Writer, off, length
 		return fmt.Errorf("uploadstore: read %s: %w", key, err)
 	}
 	return nil
+}
+
+// Names lists every object under the uploads prefix by its ledger name (the
+// key without the prefix), for reconciliation. It reads only.
+func (s *Store) Names(ctx context.Context) ([]string, error) {
+	infos, err := s.client.List(ctx, s.prefix)
+	if err != nil {
+		return nil, fmt.Errorf("uploadstore: list %s: %w", s.prefix, err)
+	}
+	names := make([]string, 0, len(infos))
+	for _, info := range infos {
+		if name, ok := strings.CutPrefix(info.Key, s.prefix); ok && name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }

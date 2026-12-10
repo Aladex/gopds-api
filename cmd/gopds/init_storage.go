@@ -149,3 +149,38 @@ func startUploadApprovals(db *pg.DB, uploads *config.UploadsConfig, library *con
 	logging.Info("Upload approval runner started")
 	return runner
 }
+
+// newUploadsWriter is a store on the uploads key that may write under the
+// uploads prefix and nowhere else: the site's intake writes originals with
+// it, the coordinator its artifacts.
+func newUploadsWriter(c *config.UploadStorageConfig) (*uploadstore.Store, error) {
+	prefix := config.KeyPrefix(c.Prefix)
+	client, err := objectstore.New(&objectstore.Config{
+		Endpoint:        c.Endpoint,
+		Region:          c.Region,
+		Bucket:          c.Bucket,
+		AccessKeyID:     objectstore.Secret(c.AccessKeyID),
+		SecretAccessKey: objectstore.Secret(c.SecretAccessKey),
+		PathStyle:       c.PathStyle,
+		Retries:         -1,
+		WritePrefix:     prefix,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the uploads writer's client: %w", err)
+	}
+	return uploadstore.New(client, prefix), nil
+}
+
+// newUploadIntake is the site's upload intake when uploads are on; off, or
+// without the uploads key, it is nil and no upload route is served.
+func newUploadIntake(db *pg.DB, uploads *config.UploadsConfig) *api.UploadIntake {
+	if !uploads.Enabled() {
+		return nil
+	}
+	store, err := newUploadsWriter(&uploads.Storage)
+	if err != nil {
+		logging.Errorf("Upload intake is off: %v", err)
+		return nil
+	}
+	return api.NewUploadIntake(db, store, uploads)
+}

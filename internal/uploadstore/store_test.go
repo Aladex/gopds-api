@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -149,5 +150,22 @@ func TestStoreDigest(t *testing.T) {
 	}
 	if got := store.Key("x/1/original"); got != "uploads/x/1/original" {
 		t.Fatalf("Key = %q", got)
+	}
+}
+
+// Names lists the objects under the uploads prefix by their ledger names,
+// and nothing outside it.
+func TestStoreNames(t *testing.T) {
+	store, server := newStore(t)
+	server.Put(Prefix+"a/1/original", []byte("a"))
+	server.Put(Prefix+"b/2/converted_fb2", []byte("b"))
+	server.Put("library/archive.zip", []byte("c"))
+	names, err := store.Names(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(names)
+	if strings.Join(names, ",") != "a/1/original,b/2/converted_fb2" {
+		t.Fatalf("names %v", names)
 	}
 }

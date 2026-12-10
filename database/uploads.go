@@ -268,16 +268,9 @@ func CreateUploadReceiving(ctx context.Context, db *pg.DB, in *NewUpload, q Quot
 			uploadQuotaLockClass, in.UploaderID); err != nil {
 			return fmt.Errorf("taking the upload admission locks: %w", err)
 		}
-		var a admission
-		if _, err := tx.QueryOneContext(ctx, &a, `SELECT
-			(SELECT count(*) FROM book_upload WHERE uploader_id = ?0
-				AND created_at > clock_timestamp() - interval '24 hours') AS daily,
-			(SELECT count(*) FROM book_upload WHERE uploader_id = ?0 AND status NOT IN (?1)) AS outstanding,
-			(`+userBytes+`) AS user_bytes,
-			(`+globalBytes+`) AS global_bytes,
-			(SELECT count(*) FROM book_upload WHERE status NOT IN (?1)) AS global_outstanding`,
-			in.UploaderID, pg.In(finalStatuses())); err != nil {
-			return fmt.Errorf("reading upload admission: %w", err)
+		a, err := readAdmission(ctx, tx, in.UploaderID)
+		if err != nil {
+			return err
 		}
 		if err := a.err(q, in.Size); err != nil {
 			return err
@@ -664,4 +657,50 @@ func IsModeratorByID(ctx context.Context, db pg.DBI, id int64) (bool, error) {
 		return false, fmt.Errorf("reading the moderator flag: %w", err)
 	}
 	return ok, nil
+}
+
+// FailLostReceiving ends intake whose original never reached the store:
+// receiving → failed, intake_lost. Only a record still receiving moves; any
+// other is ErrUploadConflict.
+func FailLostReceiving(ctx context.Context, db pg.DBI, uploadID int64) error {
+	res, err := db.ExecContext(ctx, `UPDATE book_upload
+		SET status = 'failed', error_class = 'intake_lost', finished_at = clock_timestamp(), updated_at = clock_timestamp()
+		WHERE id = ? AND status = 'receiving'`, uploadID)
+	if err != nil {
+		return fmt.Errorf("failing a lost intake: %w", err)
+	}
+	if res.RowsAffected() == 0 {
+		return ErrUploadConflict
+	}
+	return nil
+}
+
+// CheckUploadAdmission answers whether an upload of size would be admitted
+// now, without creating or locking anything: intake asks before it reads a
+// body. CreateUploadReceiving checks again, under the admission locks.
+func CheckUploadAdmission(ctx context.Context, db pg.DBI, uploaderID int64, q Quotas, size int64) error {
+	if uploaderID <= 0 || size <= 0 || !q.valid() {
+		return ErrInvalidUpload
+	}
+	a, err := readAdmission(ctx, db, uploaderID)
+	if err != nil {
+		return err
+	}
+	return a.err(q, size)
+}
+
+// readAdmission reads the totals admission is checked against.
+func readAdmission(ctx context.Context, db pg.DBI, uploaderID int64) (admission, error) {
+	var a admission
+	if _, err := db.QueryOneContext(ctx, &a, `SELECT
+		(SELECT count(*) FROM book_upload WHERE uploader_id = ?0
+			AND created_at > clock_timestamp() - interval '24 hours') AS daily,
+		(SELECT count(*) FROM book_upload WHERE uploader_id = ?0 AND status NOT IN (?1)) AS outstanding,
+		(`+userBytes+`) AS user_bytes,
+		(`+globalBytes+`) AS global_bytes,
+		(SELECT count(*) FROM book_upload WHERE status NOT IN (?1)) AS global_outstanding`,
+		uploaderID, pg.In(finalStatuses())); err != nil {
+		return a, fmt.Errorf("reading upload admission: %w", err)
+	}
+	return a, nil
 }
