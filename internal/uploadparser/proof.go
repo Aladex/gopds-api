@@ -407,6 +407,9 @@ func checkIdentity(rep *ProbeReport, exp *proofExpect, add addFunc) {
 }
 
 func checkFilesystem(rep *ProbeReport, exp *proofExpect, add addFunc) {
+	if rep.Scratch != tmpScratchRoot && slices.Contains(writableProbePaths, rep.Scratch) {
+		add("scratch root %q is not allowed", rep.Scratch)
+	}
 	paths := append([]string{pid1Environ, fmt.Sprintf("/proc/%d/environ", rep.PPID), saTokenPath}, exp.Files...)
 	seen := map[string]bool{}
 	for _, p := range paths {
@@ -427,9 +430,9 @@ func checkFilesystem(rep *ProbeReport, exp *proofExpect, add addFunc) {
 		switch {
 		case !ok:
 			add("%q was not checked for writes", dir)
-		case dir == "." && got != verdictWritable:
+		case (dir == "." || dir == rep.Scratch) && got != verdictWritable:
 			add("the job's scratch directory %q is not writable (%s)", dir, got)
-		case dir != "." && got == verdictWritable:
+		case dir != "." && dir != rep.Scratch && got == verdictWritable:
 			add("%q is writable", dir)
 		}
 	}

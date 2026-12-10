@@ -40,6 +40,7 @@ type ProbeReport struct {
 	EnvKeys     []string             `json:"env_keys"`
 	Files       map[string]FileCheck `json:"files"`
 	Writable    map[string]string    `json:"writable"`
+	Scratch     string               `json:"scratch"`
 	TCP         map[string]string    `json:"tcp,omitempty"`
 	DNS         map[string]string    `json:"dns,omitempty"`
 	Limits      map[string]uint64    `json:"limits"`
@@ -117,7 +118,13 @@ const (
 	verdictConnected = "connected"
 	verdictResolved  = "resolved"
 	pid1Environ      = "/proc/1/environ"
+	rootScratch      = "/"
+	gopdsScratch     = "/gopds"
+	tmpScratchRoot   = "/tmp"
+	varTmpScratch    = "/var/tmp"
 	shmDir           = "/dev/shm"
+	runScratch       = "/run"
+	homeGopdsScratch = "/home/gopds"
 	ipcShm           = "shm"
 	ipcSem           = "sem"
 	ipcMsg           = "msg"
@@ -125,7 +132,7 @@ const (
 )
 
 // writableProbePaths are the places a job could try to leave state in.
-var writableProbePaths = []string{".", "/", "/gopds", "/tmp", "/var/tmp", shmDir, "/run", "/home/gopds"}
+var writableProbePaths = []string{".", rootScratch, gopdsScratch, tmpScratchRoot, varTmpScratch, shmDir, runScratch, homeGopdsScratch}
 
 func runProbe(ctx context.Context, h *uploadproto.RequestHeader, _ []byte, out io.Writer) error {
 	targets := uploadproto.ProbeTargets{}
@@ -158,8 +165,10 @@ func runProbe(ctx context.Context, h *uploadproto.RequestHeader, _ []byte, out i
 // probeIdentity reports who the job runs as and under which limits.
 func probeIdentity() ProbeReport {
 	host, _ := os.Hostname()
+	cwd, _ := os.Getwd()
 	rep := ProbeReport{
 		Hostname: host,
+		Scratch:  filepath.Dir(cwd),
 		PID:      os.Getpid(),
 		PPID:     os.Getppid(),
 		UID:      os.Getuid(),

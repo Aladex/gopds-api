@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -95,6 +96,7 @@ const (
 	kindlegenReasonMissing       = "does not exist"
 	kindlegenReasonDirectory     = "is a directory"
 	kindlegenReasonNotExecutable = "is not executable"
+	kindlegenLogPrefix           = "upload-parser: kindlegen failed: "
 
 	privateFileMode = 0o600
 	privateDirMode  = 0o700
@@ -417,15 +419,45 @@ func (d *Dispatcher) cleanup() error {
 	return errors.Join(errs...)
 }
 
-// discardCounter drops a job's stderr but counts it; job output never reaches
-// the logs, so a hostile file cannot forge log lines.
+var kindlegenLogLine = regexp.MustCompile(`^upload-parser: kindlegen failed: (?:E[0-9]{1,6}(?:,E[0-9]{1,6}){0,7} )?exit=-?[0-9]{1,3}$`)
+
+// discardCounter drops a job's stderr but counts it. Only the first exact
+// kindlegen diagnostic is forwarded; everything else stays suppressed.
 type discardCounter struct {
-	n int64
+	n               int64
+	pending         []byte
+	discarding      bool
+	kindlegenLogged bool
 }
 
 func (c *discardCounter) Write(p []byte) (int, error) {
-	c.n += int64(len(p))
-	return len(p), nil
+	written := len(p)
+	c.n += int64(written)
+	if c.discarding {
+		newline := bytes.IndexByte(p, '\n')
+		if newline < 0 {
+			return written, nil
+		}
+		p = p[newline+1:]
+		c.discarding = false
+	}
+	c.pending = append(c.pending, p...)
+	for {
+		line, _, found := bytes.Cut(c.pending, []byte("\n"))
+		if !found {
+			break
+		}
+		if !c.kindlegenLogged && kindlegenLogLine.Match(line) {
+			log.Print(string(line))
+			c.kindlegenLogged = true
+		}
+		c.pending = c.pending[len(line)+1:]
+	}
+	if len(c.pending) > 4*kib {
+		c.pending = nil
+		c.discarding = true
+	}
+	return written, nil
 }
 
 // ensureAbsolute is a guard for paths handed in by flags.

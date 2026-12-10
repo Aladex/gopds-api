@@ -157,6 +157,15 @@ func writeBookReply(ctx context.Context, out io.Writer, canonical *uploadgate.Ca
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			codes, exitCode := "", -1
+			var failure *utils.KindlegenError
+			if errors.As(err, &failure) {
+				codes, exitCode = failure.Codes, failure.ExitCode
+			}
+			if codes != "" {
+				codes += " "
+			}
+			_, _ = fmt.Fprintf(os.Stderr, "%s%sexit=%d\n", kindlegenLogPrefix, codes, exitCode)
 			report.Warnings = append(report.Warnings, "mobi_unavailable")
 			mobi = nil
 		}

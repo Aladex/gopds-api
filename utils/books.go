@@ -2,6 +2,7 @@ package utils
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gopds-api/internal/archivestore"
@@ -288,6 +290,63 @@ func throughTheGate(wait, ctx context.Context, convert func(context.Context) ([]
 // opened: for this process alone.
 const scratchFileMode = 0o600
 
+const (
+	kindlegenReasonBytes   = 64 * 1024
+	kindlegenMaxErrorCodes = 8
+)
+
+// KindlegenError is a kindlegen failure reduced to its error codes and exit status.
+type KindlegenError struct {
+	Codes    string
+	ExitCode int
+	Err      error
+}
+
+func (e *KindlegenError) Error() string {
+	if e.Codes != "" {
+		return "kindlegen conversion failed: " + e.Codes + " exit=" + strconv.Itoa(e.ExitCode)
+	}
+	return "kindlegen conversion failed: exit=" + strconv.Itoa(e.ExitCode)
+}
+
+func (e *KindlegenError) Unwrap() error { return e.Err }
+
+func kindlegenErrorCodes(readers ...io.Reader) string {
+	seen := map[string]bool{}
+	var codes []string
+	for _, reader := range readers {
+		scanner := bufio.NewScanner(io.LimitReader(reader, kindlegenReasonBytes))
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "Error(") {
+				continue
+			}
+			start := strings.Index(line, "):E")
+			if start < 0 {
+				continue
+			}
+			code := line[start+2:]
+			i := 1
+			for i < len(code) && code[i] >= '0' && code[i] <= '9' {
+				i++
+			}
+			if i == 1 || i > 7 {
+				continue
+			}
+			code = code[:i]
+			if seen[code] {
+				continue
+			}
+			seen[code] = true
+			codes = append(codes, code)
+			if len(codes) == kindlegenMaxErrorCodes {
+				return strings.Join(codes, ",")
+			}
+		}
+	}
+	return strings.Join(codes, ",")
+}
+
 // MobiFromEPUB converts a complete EPUB to MOBI with kindlegen: the second
 // half of the FB2 → EPUB → MOBI chain, on its own for a caller that already
 // holds the EPUB.
@@ -301,6 +360,9 @@ const scratchFileMode = 0o600
 // kindlegen that hangs. kindlegen exits non-zero on warnings as well as on
 // failure, so what decides is whether it wrote the file.
 func MobiFromEPUB(ctx context.Context, epub []byte, workDir, kindlegen string, maxBytes int64) ([]byte, error) {
+	if workDir == "" {
+		workDir = "."
+	}
 	if maxBytes <= 0 {
 		maxBytes = safeio.MaxBookBytes
 	}
@@ -338,12 +400,40 @@ func MobiFromEPUB(ctx context.Context, epub []byte, workDir, kindlegen string, m
 	// files just named.
 	cmd := exec.CommandContext(ctx, kindlegen, name+".epub", "-o", name+".mobi")
 	cmd.Dir = workDir
+	stderr, err := os.CreateTemp(workDir, name+"-stderr")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create kindlegen error file: %w", err)
+	}
+	stderrPath := stderr.Name()
+	defer func() {
+		_ = stderr.Close()
+		_ = os.Remove(stderrPath)
+	}()
+	cmd.Stderr = stderr
+	stdout, err := os.CreateTemp(workDir, name+"-stdout")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create kindlegen output file: %w", err)
+	}
+	stdoutPath := stdout.Name()
+	defer func() {
+		_ = stdout.Close()
+		_ = os.Remove(stdoutPath)
+	}()
+	cmd.Stdout = stdout
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("kindlegen stopped: %w", ctx.Err())
 		}
+		_, _ = stdout.Seek(0, io.SeekStart)
+		_, _ = stderr.Seek(0, io.SeekStart)
+		exitCode := -1
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+		failure := &KindlegenError{Codes: kindlegenErrorCodes(stdout, stderr), ExitCode: exitCode, Err: err}
 		if _, statErr := os.Stat(mobiTmpFile); os.IsNotExist(statErr) {
-			return nil, fmt.Errorf("kindlegen conversion failed: %w", err)
+			return nil, failure
 		}
 		// kindlegen returns exit code 1 on a conversion that succeeded with
 		// warnings; the file is there, and good.

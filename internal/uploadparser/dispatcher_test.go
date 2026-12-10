@@ -86,6 +86,12 @@ func registerTestOps() {
 		}
 		return uploadproto.WriteSection(w, uploadproto.SectionProbe, []byte("{}"))
 	}
+	jobOps["round9-forged-tail"] = func(_ context.Context, _ *uploadproto.RequestHeader, _ []byte, _ io.Writer) error {
+		_, _ = os.Stderr.WriteString(strings.Repeat("x", 5000))
+		time.Sleep(100 * time.Millisecond)
+		_, _ = os.Stderr.WriteString(kindlegenLogPrefix + "E999 exit=2\n")
+		return nil
+	}
 }
 
 type testServer struct {
