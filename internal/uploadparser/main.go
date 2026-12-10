@@ -179,6 +179,7 @@ func runProbeClient(args []string, stdout io.Writer) int {
 	tcp := fs.String("tcp", "", "comma-separated host:port to dial from the job")
 	dns := fs.String("dns", "", "comma-separated names to resolve from the job")
 	files := fs.String("files", "", "comma-separated paths to try to read from the job")
+	genres := fs.String("genres", "", "comma-separated genre codes for process or send")
 	leave := fs.Bool("leave", false, "leave a marker file and a lingering process")
 	ipc := fs.Bool("ipc", false, "look for and leave IPC markers")
 	keyring := fs.Bool("keyring", false, "look for and leave a keyring marker")
@@ -187,6 +188,9 @@ func runProbeClient(args []string, stdout io.Writer) int {
 		return exitUsage
 	}
 	h := uploadproto.RequestHeader{Op: *op, Kind: *kind}
+	if *op == uploadproto.OpProcess || *op == uploadproto.OpSend {
+		h.Genres = splitList(*genres)
+	}
 	if *op == uploadproto.OpProbe {
 		h.Probe = &uploadproto.ProbeTargets{
 			TCP: splitList(*tcp), DNS: splitList(*dns), Files: splitList(*files),

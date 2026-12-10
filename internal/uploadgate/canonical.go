@@ -25,6 +25,7 @@ var (
 	ErrNoLanguage = errors.New("uploadgate: no language")
 	ErrTooLarge   = errors.New("uploadgate: too large")
 	ErrNotFB2     = errors.New("uploadgate: not FB2")
+	ErrNoGenre    = errors.New("uploadgate: no allowed genre")
 )
 
 // Options supplies the live genre allowlist and deterministic document identity hooks.
@@ -194,6 +195,9 @@ func normalizeExtracted(m Metadata, lim MetaLimits, genres map[string]bool) (Met
 	dropped = append(dropped, validationErrs...)
 	if !iso6391[validated.Lang] {
 		return Metadata{}, dropped, ErrNoLanguage
+	}
+	if len(validated.Genres) == 0 {
+		return Metadata{}, dropped, ErrNoGenre
 	}
 	if len(validationErrs) > 0 {
 		return Metadata{}, dropped, fmt.Errorf("%w: metadata validation: %v", ErrNotFB2, FieldErrors(validationErrs))

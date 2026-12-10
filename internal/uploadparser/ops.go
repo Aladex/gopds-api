@@ -16,6 +16,7 @@ import (
 	"gopds-api/internal/epub2fb2"
 	"gopds-api/internal/uploadgate"
 	"gopds-api/internal/uploadproto"
+	"gopds-api/models"
 	"gopds-api/utils"
 )
 
@@ -261,6 +262,8 @@ func classError(err error) error {
 		class = "no_text"
 	case errors.Is(err, uploadgate.ErrNoLanguage), errors.Is(err, epub2fb2.ErrNoLanguage):
 		class = "no_language"
+	case errors.Is(err, uploadgate.ErrNoGenre):
+		class = string(models.UploadErrorGenreMissing)
 	case errors.Is(err, uploadgate.ErrTooLarge), errors.Is(err, epub2fb2.ErrTooLarge),
 		errors.Is(err, converter.ErrFB2NodeLimit), errors.Is(err, converter.ErrFB2BinaryLimit):
 		class = classTooLarge
