@@ -200,14 +200,19 @@ func StartScan(c *gin.Context) {
 		return
 	}
 
+	writer, ok := takeCatalogWriter(c)
+	if !ok {
+		return
+	}
 	sessionID := fmt.Sprintf("scan_%d", time.Now().UnixNano())
 	startedAt := time.Now()
 	if !scanState.tryStart(sessionID, startedAt) {
+		writer.Release()
 		httputil.NewError(c, http.StatusConflict, errors.New("scan already running"))
 		return
 	}
 
-	go runFullScan(sessionID)
+	go runFullScan(sessionID, writer)
 
 	c.JSON(http.StatusOK, StartScanResponse{
 		SessionID: sessionID,
@@ -439,15 +444,20 @@ func ScanSpecificArchive(c *gin.Context) {
 		return
 	}
 
+	writer, ok := takeCatalogWriter(c)
+	if !ok {
+		return
+	}
 	sessionID := fmt.Sprintf("rescan_%d", time.Now().UnixNano())
 	startedAt := time.Now()
 
 	if !scanState.tryStart(sessionID, startedAt) {
+		writer.Release()
 		httputil.NewError(c, http.StatusConflict, errors.New("scan already running"))
 		return
 	}
 
-	go runSingleArchiveScan(sessionID, archivePath)
+	go runSingleArchiveScan(sessionID, archivePath, writer)
 
 	c.JSON(http.StatusAccepted, StartScanResponse{
 		SessionID: sessionID,
@@ -483,8 +493,22 @@ func ResetArchiveScanStatus(c *gin.Context) {
 		return
 	}
 
+	// A reset writes the catalog: it is the catalog writer while it does, as
+	// a scan of one archive is, and its writes check the writer's token.
+	writer, ok := takeCatalogWriter(c)
+	if !ok {
+		return
+	}
+	defer writer.Release()
+	catalogWriterHeld()
+	ctx := writer.Context(c.Request.Context())
+
 	if c.Query("delete_books") == "true" {
-		deleted, err := database.DeleteBooksByArchive(name)
+		deleted, err := database.DeleteBooksByArchiveContext(ctx, name)
+		if errors.Is(err, database.ErrCatalogOwnershipLost) {
+			httputil.NewError(c, http.StatusConflict, errCatalogWriterBusy)
+			return
+		}
 		if err != nil {
 			httputil.NewError(c, http.StatusInternalServerError, err)
 			return
@@ -492,7 +516,11 @@ func ResetArchiveScanStatus(c *gin.Context) {
 		logging.Infof("Deleted %d books for archive %s", deleted, name)
 	}
 
-	if err := database.MarkArchiveAsUnscanned(name); err != nil {
+	if err := database.MarkArchiveAsUnscannedContext(ctx, name); err != nil {
+		if errors.Is(err, database.ErrCatalogOwnershipLost) {
+			httputil.NewError(c, http.StatusConflict, errCatalogWriterBusy)
+			return
+		}
 		if strings.Contains(err.Error(), "catalog not found") {
 			httputil.NewError(c, http.StatusNotFound, err)
 			return
@@ -551,7 +579,50 @@ func GetScannedArchives(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func runFullScan(sessionID string) {
+// errCatalogWriterBusy answers a scan, fix scan or archive reset request
+// while another scan or an upload's approval, in this process or another,
+// writes the catalog.
+var errCatalogWriterBusy = errors.New("scan already running")
+
+// scanWriterHeldForTest, when set, runs once a scan, fix scan or archive
+// reset holds the catalog writer and has checked it, before it writes
+// anything. Nil outside tests.
+var scanWriterHeldForTest func()
+
+// takeCatalogWriter makes this process the catalog writer for the scan a
+// handler is about to start: every scan, of whichever process, and every
+// upload approval are one writer at a time (database.CatalogWriter). It
+// answers the request itself when it cannot: 409 while another one writes,
+// 500 on a database error.
+func takeCatalogWriter(c *gin.Context) (*database.CatalogWriter, bool) {
+	writer, ok, err := database.TryCatalogWriter(c.Request.Context(), database.GetDB())
+	if err != nil {
+		logging.Errorf("scan: %v", err)
+		httputil.NewError(c, http.StatusInternalServerError, errors.New("scan state unavailable"))
+		return nil, false
+	}
+	if !ok {
+		httputil.NewError(c, http.StatusConflict, errCatalogWriterBusy)
+		return nil, false
+	}
+	return writer, true
+}
+
+// catalogWriterHeld runs the test hook of a scan that holds the writer.
+func catalogWriterHeld() {
+	if scanWriterHeldForTest != nil {
+		scanWriterHeldForTest()
+	}
+}
+
+// runFullScan scans every unscanned archive as the catalog writer and gives
+// the writer back at the end. The scanner checks the writer's token in each
+// of its write transactions; a writer that lost the catalog stops there, or
+// before its next archive once its lock session is gone.
+//
+//nolint:funlen,gocyclo // the full scan's loop with its progress reporting and ownership checks
+func runFullScan(sessionID string, writer *database.CatalogWriter) {
+	defer writer.Release()
 	scanner := newBookScanService()
 	publisher := newScanEventPublisher()
 	archives, err := scanner.GetUnscannedArchives()
@@ -620,11 +691,25 @@ func runFullScan(sessionID string) {
 	}
 	scanStart := time.Now()
 	scanner.BeginScanJob()
-	for _, archivePath := range archives {
+	ctx := writer.Context(context.Background())
+	for i, archivePath := range archives {
 		archiveName := archiveNameFromPath(archivesDir, archivePath)
 		scanState.setCurrentArchive(sessionID, archiveName)
 
-		report, scanErr := scanner.ScanArchive(archivePath)
+		if heldErr := writer.Held(ctx); heldErr != nil {
+			logging.Errorf("Full scan stopped before %s: %v", archiveName, heldErr)
+			scanState.fail(sessionID, heldErr)
+			break
+		}
+		if i == 0 {
+			catalogWriterHeld()
+		}
+		report, scanErr := scanner.ScanArchiveContext(ctx, archivePath)
+		if errors.Is(scanErr, database.ErrCatalogOwnershipLost) {
+			logging.Errorf("Full scan stopped in %s: %v", archiveName, scanErr)
+			scanState.fail(sessionID, scanErr)
+			break
+		}
 		scanState.addErrors(sessionID, report)
 		if report != nil {
 			scanReport.ArchiveReports = append(scanReport.ArchiveReports, *report)
@@ -648,14 +733,37 @@ func runFullScan(sessionID string) {
 	scanState.finish(sessionID)
 }
 
-func runSingleArchiveScan(sessionID string, archivePath string) {
+// runSingleArchiveScan scans one archive as the catalog writer, its token
+// checked in each of the scanner's write transactions, and gives the writer
+// back at the end.
+func runSingleArchiveScan(sessionID, archivePath string, writer *database.CatalogWriter) {
+	defer writer.Release()
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Error(fmt.Sprintf("Panic in archive scan: %v", r))
 			scanState.fail(sessionID, fmt.Errorf("panic: %v", r))
 		}
 	}()
+	ctx := writer.Context(context.Background())
+	err := writer.Held(ctx)
+	if err == nil {
+		catalogWriterHeld()
+		_, err = scanArchiveNow(ctx, sessionID, archivePath)
+	}
+	if errors.Is(err, database.ErrCatalogOwnershipLost) {
+		logging.Errorf("Archive scan of %s stopped: %v", archivePath, err)
+		scanState.fail(sessionID, err)
+	}
+	scanState.finish(sessionID)
+}
 
+// scanArchiveNow scans one archive in the calling goroutine, for the scan
+// session sessionID the caller started on scanState, and returns the
+// archive's report; it reports progress and the result the way a single
+// archive scan does, but leaves finishing the session to the caller.
+//
+//nolint:funlen // the body runSingleArchiveScan had, moved here unchanged
+func scanArchiveNow(ctx context.Context, sessionID, archivePath string) (*services.ArchiveReport, error) {
 	scanner := newBookScanService()
 	publisher := newScanEventPublisher()
 	archivesDir := getArchivesDir()
@@ -703,7 +811,7 @@ func runSingleArchiveScan(sessionID string, archivePath string) {
 
 	// Start the actual scan
 	scanner.BeginScanJob()
-	report, scanErr := scanner.ScanArchive(archivePath)
+	report, scanErr := scanner.ScanArchiveContext(ctx, archivePath)
 	scanState.addErrors(sessionID, report)
 	if scanErr != nil && publisher != nil {
 		publisher.PublishScanError(scanErr)
@@ -732,7 +840,7 @@ func runSingleArchiveScan(sessionID string, archivePath string) {
 		}
 		scanner.PublishScanCompleted(scanReport)
 	}
-	scanState.finish(sessionID)
+	return report, scanErr
 }
 
 func (s *bookScanState) tryStart(sessionID string, startedAt time.Time) bool {

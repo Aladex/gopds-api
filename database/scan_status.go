@@ -68,6 +68,18 @@ func GetScanStatus(archiveName string) (*models.Catalog, error) {
 
 // GetOrCreateCatalog gets an existing catalog or creates a new one if it doesn't exist
 func GetOrCreateCatalog(archiveName string) (*models.Catalog, error) {
+	return getOrCreateCatalog(context.Background(), archiveName)
+}
+
+// GetOrCreateCatalogContext is GetOrCreateCatalog for a scan whose ctx may
+// carry the catalog writer: creating the row is then checked against it
+// (CheckCatalogWriter).
+func GetOrCreateCatalogContext(ctx context.Context, archiveName string) error {
+	_, err := getOrCreateCatalog(ctx, archiveName)
+	return err
+}
+
+func getOrCreateCatalog(ctx context.Context, archiveName string) (*models.Catalog, error) {
 	catalog, err := GetScanStatus(archiveName)
 	if err != nil {
 		return nil, err
@@ -85,7 +97,10 @@ func GetOrCreateCatalog(archiveName string) (*models.Catalog, error) {
 		ErrorsCount: 0,
 	}
 
-	_, err = db.Model(newCatalog).Insert()
+	err = withCatalogWriter(ctx, func(conn pg.DBI) error {
+		_, insertErr := conn.Model(newCatalog).Insert()
+		return insertErr
+	})
 	if err != nil {
 		logging.Error(fmt.Sprintf("Failed to create catalog %s: %v", archiveName, err))
 		return nil, err
@@ -97,15 +112,26 @@ func GetOrCreateCatalog(archiveName string) (*models.Catalog, error) {
 
 // MarkArchiveAsScanned marks an archive as scanned with the given book count and error count
 func MarkArchiveAsScanned(archiveName string, booksCount, errorsCount int) error {
+	return MarkArchiveAsScannedContext(context.Background(), archiveName, booksCount, errorsCount)
+}
+
+// MarkArchiveAsScannedContext is MarkArchiveAsScanned for a scan whose ctx
+// may carry the catalog writer: the mark is then checked against it
+// (CheckCatalogWriter).
+func MarkArchiveAsScannedContext(ctx context.Context, archiveName string, booksCount, errorsCount int) error {
 	now := time.Now()
 
-	result, err := db.Model((*models.Catalog)(nil)).
-		Set("is_scanned = ?", true).
-		Set("scanned_at = ?", now).
-		Set("books_count = ?", booksCount).
-		Set("errors_count = ?", errorsCount).
-		Where("cat_name = ?", archiveName).
-		Update()
+	var result pg.Result
+	err := withCatalogWriter(ctx, func(conn pg.DBI) (updateErr error) {
+		result, updateErr = conn.Model((*models.Catalog)(nil)).
+			Set("is_scanned = ?", true).
+			Set("scanned_at = ?", now).
+			Set("books_count = ?", booksCount).
+			Set("errors_count = ?", errorsCount).
+			Where("cat_name = ?", archiveName).
+			Update()
+		return updateErr
+	})
 
 	if err != nil {
 		logging.Error(fmt.Sprintf("Failed to mark archive %s as scanned: %v", archiveName, err))
@@ -124,13 +150,24 @@ func MarkArchiveAsScanned(archiveName string, booksCount, errorsCount int) error
 
 // MarkArchiveAsUnscanned marks an archive as unscanned (for re-scanning)
 func MarkArchiveAsUnscanned(archiveName string) error {
-	result, err := db.Model((*models.Catalog)(nil)).
-		Set("is_scanned = ?", false).
-		Set("scanned_at = ?", nil).
-		Set("books_count = ?", 0).
-		Set("errors_count = ?", 0).
-		Where("cat_name = ?", archiveName).
-		Update()
+	return MarkArchiveAsUnscannedContext(context.Background(), archiveName)
+}
+
+// MarkArchiveAsUnscannedContext is MarkArchiveAsUnscanned for an archive
+// reset whose ctx may carry the catalog writer: the mark is then checked
+// against it (CheckCatalogWriter).
+func MarkArchiveAsUnscannedContext(ctx context.Context, archiveName string) error {
+	var result pg.Result
+	err := withCatalogWriter(ctx, func(conn pg.DBI) (updateErr error) {
+		result, updateErr = conn.Model((*models.Catalog)(nil)).
+			Set("is_scanned = ?", false).
+			Set("scanned_at = ?", nil).
+			Set("books_count = ?", 0).
+			Set("errors_count = ?", 0).
+			Where("cat_name = ?", archiveName).
+			Update()
+		return updateErr
+	})
 
 	if err != nil {
 		logging.Error(fmt.Sprintf("Failed to mark archive %s as unscanned: %v", archiveName, err))
@@ -148,11 +185,22 @@ func MarkArchiveAsUnscanned(archiveName string) error {
 
 // UpdateScanProgress updates the book count and error count for an archive during scanning
 func UpdateScanProgress(archiveName string, booksCount, errorsCount int) error {
-	result, err := db.Model((*models.Catalog)(nil)).
-		Set("books_count = ?", booksCount).
-		Set("errors_count = ?", errorsCount).
-		Where("cat_name = ?", archiveName).
-		Update()
+	return UpdateScanProgressContext(context.Background(), archiveName, booksCount, errorsCount)
+}
+
+// UpdateScanProgressContext is UpdateScanProgress for a scan whose ctx may
+// carry the catalog writer: the progress is then checked against it
+// (CheckCatalogWriter).
+func UpdateScanProgressContext(ctx context.Context, archiveName string, booksCount, errorsCount int) error {
+	var result pg.Result
+	err := withCatalogWriter(ctx, func(conn pg.DBI) (updateErr error) {
+		result, updateErr = conn.Model((*models.Catalog)(nil)).
+			Set("books_count = ?", booksCount).
+			Set("errors_count = ?", errorsCount).
+			Where("cat_name = ?", archiveName).
+			Update()
+		return updateErr
+	})
 
 	if err != nil {
 		logging.Error(fmt.Sprintf("Failed to update scan progress for %s: %v", archiveName, err))
@@ -171,6 +219,13 @@ func UpdateScanProgress(archiveName string, booksCount, errorsCount int) error {
 
 // DeleteBooksByArchive deletes books and related data for a specific archive.
 func DeleteBooksByArchive(archiveName string) (int, error) {
+	return DeleteBooksByArchiveContext(context.Background(), archiveName)
+}
+
+// DeleteBooksByArchiveContext is DeleteBooksByArchive for an archive reset
+// whose ctx may carry the catalog writer: the deletion's transaction checks
+// it first (CheckCatalogWriter).
+func DeleteBooksByArchiveContext(ctx context.Context, archiveName string) (int, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		logging.Error(fmt.Sprintf("Failed to start delete transaction for %s: %v", archiveName, err))
@@ -181,6 +236,10 @@ func DeleteBooksByArchive(archiveName string) (int, error) {
 			logging.Warn(fmt.Sprintf("Failed to rollback delete transaction: %v", rollbackErr))
 		}
 	}()
+	err = CheckCatalogWriter(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
 
 	deleted, err := deleteArchiveBooks(tx, archiveName)
 	if err != nil {

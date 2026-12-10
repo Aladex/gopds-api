@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gopds-api/database"
 	"gopds-api/httputil"
 	"gopds-api/llm"
 	"gopds-api/logging"
@@ -204,6 +205,12 @@ func StartFixScan(c *gin.Context) {
 		httputil.NewError(c, http.StatusConflict, errors.New("archive scan already running"))
 		return
 	}
+	// A fix scan rewrites catalog books: it is the catalog writer for its
+	// whole run, as every scan is, in this process or another.
+	writer, ok := takeCatalogWriter(c)
+	if !ok {
+		return
+	}
 
 	sessionID := fmt.Sprintf("fix_scan_%d", time.Now().UnixNano())
 	startedAt := time.Now()
@@ -211,11 +218,12 @@ func StartFixScan(c *gin.Context) {
 
 	if !fixState.tryStart(sessionID, startedAt, cancel) {
 		cancel()
+		writer.Release()
 		httputil.NewError(c, http.StatusConflict, errors.New("fix scan already running"))
 		return
 	}
 
-	go runFixScan(ctx, sessionID, workers)
+	go runFixScan(writer.Context(ctx), sessionID, workers, writer)
 
 	c.JSON(http.StatusOK, StartScanResponse{
 		SessionID: sessionID,
@@ -268,13 +276,24 @@ func newFixScanService() *services.FixScanService {
 	return services.NewFixScanService(archivesDir, coversDir, ld, llmSvc)
 }
 
-func runFixScan(ctx context.Context, sessionID string, workers int) {
+// runFixScan runs the fix scan as the catalog writer, with ctx carrying its
+// token, and gives the writer back at the end.
+//
+//nolint:funlen // the run with its progress reporting; only the writer was added
+func runFixScan(ctx context.Context, sessionID string, workers int, writer *database.CatalogWriter) {
+	defer writer.Release()
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Error(fmt.Sprintf("Panic in fix scan: %v", r))
 			fixState.fail(sessionID, fmt.Errorf("panic: %v", r))
 		}
 	}()
+	if heldErr := writer.Held(ctx); heldErr != nil {
+		logging.Errorf("Fix scan did not start: %v", heldErr)
+		fixState.fail(sessionID, heldErr)
+		return
+	}
+	catalogWriterHeld()
 
 	fixService := newFixScanService()
 	publisher := newScanEventPublisher()

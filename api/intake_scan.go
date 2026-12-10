@@ -131,7 +131,19 @@ func IntakeScan(c *gin.Context) {
 		c.JSON(http.StatusConflict, IntakeScanResponse{Status: IntakeScanRunning})
 		return
 	}
+	// A scan or an upload's approval in another site process writes the
+	// catalog as well: the job waits for it the way it waits for a scan here.
+	// The dry run only looks; a real start takes the writer below.
 	if req.CheckOnly {
+		elsewhere, busyErr := database.CatalogWriterBusy(c.Request.Context(), database.GetDB())
+		if busyErr != nil {
+			httputil.NewError(c, http.StatusInternalServerError, errors.New("scan status unavailable"))
+			return
+		}
+		if elsewhere {
+			c.JSON(http.StatusConflict, IntakeScanResponse{Status: IntakeScanRunning})
+			return
+		}
 		c.JSON(http.StatusOK, IntakeScanResponse{Status: IntakeScanIdle})
 		return
 	}
@@ -150,13 +162,23 @@ func IntakeScan(c *gin.Context) {
 		return
 	}
 
+	writer, ok, err := database.TryCatalogWriter(c.Request.Context(), database.GetDB())
+	if err != nil {
+		httputil.NewError(c, http.StatusInternalServerError, errors.New("scan status unavailable"))
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusConflict, IntakeScanResponse{Status: IntakeScanRunning})
+		return
+	}
 	sessionID := fmt.Sprintf("intake_%d", time.Now().UnixNano())
 	if !scanState.tryStart(sessionID, time.Now()) {
+		writer.Release()
 		c.JSON(http.StatusConflict, IntakeScanResponse{Status: IntakeScanRunning})
 		return
 	}
 	logging.Infof("Intake scan of %s started", req.Name)
-	go runSingleArchiveScan(sessionID, archivePath)
+	go runSingleArchiveScan(sessionID, archivePath, writer)
 
 	c.JSON(http.StatusAccepted, IntakeScanResponse{Status: IntakeScanStarted, SessionID: sessionID})
 }

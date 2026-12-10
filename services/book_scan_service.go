@@ -251,6 +251,18 @@ func (s *BookScanService) BeginScanJob() {
 
 // ScanArchive scans a single archive and processes all FB2 files in it
 func (s *BookScanService) ScanArchive(archivePath string) (*ArchiveReport, error) {
+	return s.ScanArchiveContext(context.Background(), archivePath)
+}
+
+// ScanArchiveContext is ScanArchive for a scan whose ctx may carry the
+// catalog writer (database.CatalogWriter.Context): every write of the scan,
+// each in its own transaction as before, is then checked against it there.
+// A writer that lost the catalog stops the scan at its first write with an
+// error wrapping database.ErrCatalogOwnershipLost, and nothing of that write
+// is kept.
+//
+//nolint:gocyclo,funlen // ScanArchive's body; only its writes gained the context
+func (s *BookScanService) ScanArchiveContext(ctx context.Context, archivePath string) (*ArchiveReport, error) {
 	startTime := time.Now()
 
 	// Get archive name (relative path from archives directory)
@@ -270,7 +282,7 @@ func (s *BookScanService) ScanArchive(archivePath string) (*ArchiveReport, error
 	}
 
 	// Ensure catalog entry exists
-	_, err = database.GetOrCreateCatalog(archiveName)
+	err = database.GetOrCreateCatalogContext(ctx, archiveName)
 	if err != nil {
 		logging.Errorf("Failed to get/create catalog for %s: %v", archiveName, err)
 		return nil, err
@@ -314,7 +326,11 @@ func (s *BookScanService) ScanArchive(archivePath string) (*ArchiveReport, error
 		fileName := file.Name
 
 		// Process the book
-		bookID, layerStatus, bookErr := s.processBook(file, archiveName)
+		bookID, layerStatus, bookErr := s.processBook(ctx, file, archiveName)
+		if errors.Is(bookErr, database.ErrCatalogOwnershipLost) {
+			logging.Errorf("Scan of %s stopped at %s: %v", archiveName, fileName, bookErr)
+			return report, bookErr
+		}
 		if layerStatus != "" {
 			report.Errors = append(report.Errors, ScanError{
 				FileName:    fileName,
@@ -348,12 +364,18 @@ func (s *BookScanService) ScanArchive(archivePath string) (*ArchiveReport, error
 
 		// Update progress in database periodically
 		if report.BooksProcessed%10 == 0 {
-			_ = database.UpdateScanProgress(archiveName, report.BooksProcessed, len(report.Errors))
+			progressErr := database.UpdateScanProgressContext(ctx, archiveName, report.BooksProcessed, len(report.Errors))
+			if errors.Is(progressErr, database.ErrCatalogOwnershipLost) {
+				return report, progressErr
+			}
 		}
 	}
 
 	// Mark archive as scanned
-	err = database.MarkArchiveAsScanned(archiveName, report.BooksProcessed, len(report.Errors))
+	err = database.MarkArchiveAsScannedContext(ctx, archiveName, report.BooksProcessed, len(report.Errors))
+	if errors.Is(err, database.ErrCatalogOwnershipLost) {
+		return report, err
+	}
 	if err != nil {
 		logging.Errorf("Failed to mark archive %s as scanned: %v", archiveName, err)
 	}
@@ -370,7 +392,7 @@ func (s *BookScanService) ScanArchive(archivePath string) (*ArchiveReport, error
 
 // ProcessBook processes a single FB2 file from an archive
 func (s *BookScanService) ProcessBook(zipFile *zip.File, archiveName string) (int64, error) {
-	id, _, err := s.processBook(zipFile, archiveName)
+	id, _, err := s.processBook(context.Background(), zipFile, archiveName)
 	return id, err
 }
 
@@ -379,7 +401,8 @@ func (s *BookScanService) ProcessBook(zipFile *zip.File, archiveName string) (in
 // error list.
 //
 //nolint:gocyclo,funlen // the ingest body ProcessBook had (27 branches, 68 statements); only its returns gained the status
-func (s *BookScanService) processBook(zipFile *zip.File, archiveName string) (bookID int64, layerStatus string, err error) {
+func (s *BookScanService) processBook(ctx context.Context, zipFile *zip.File, archiveName string) (bookID int64,
+	layerStatus string, err error) {
 	if s.authorSource == nil {
 		return 0, "", ErrAuthorSourceWriterMissing
 	}
@@ -437,7 +460,11 @@ func (s *BookScanService) processBook(zipFile *zip.File, archiveName string) (bo
 			// The legacy side skips it; when the duplicate is this very
 			// book — same archive, entry and bytes — its author layer is
 			// refreshed from the bytes just read.
-			return 0, s.refreshUnchangedBook(fb2Content, archiveName, fileName), fmt.Errorf("duplicate")
+			status, refreshErr := s.refreshUnchangedBook(ctx, fb2Content, archiveName, fileName)
+			if refreshErr != nil {
+				return 0, "", refreshErr
+			}
+			return 0, status, fmt.Errorf("duplicate")
 		}
 	}
 
@@ -477,6 +504,12 @@ func (s *BookScanService) processBook(zipFile *zip.File, archiveName string) (bo
 			logging.Warnf("Failed to rollback transaction: %v", rollbackErr)
 		}
 	}()
+	// The catalog writer's token first: nothing below, the cover included,
+	// happens for a writer that lost the catalog.
+	err = database.CheckCatalogWriter(ctx, tx)
+	if err != nil {
+		return 0, "", err
+	}
 
 	// Insert book
 	_, err = tx.Model(book).Insert()
@@ -544,29 +577,37 @@ func (s *BookScanService) processBook(zipFile *zip.File, archiveName string) (bo
 // refreshUnchangedBook writes the author metadata layer of the catalog book
 // that is exactly this archive entry, if there is one, and returns the closed
 // class of a failure (empty otherwise). A duplicate of another archive's book
-// is not this book and is left alone.
-func (s *BookScanService) refreshUnchangedBook(content []byte, archiveName, fileName string) string {
+// is not this book and is left alone. A writer that lost the catalog is an
+// error and writes nothing.
+func (s *BookScanService) refreshUnchangedBook(ctx context.Context, content []byte, archiveName,
+	fileName string) (string, error) {
 	_, bookMD5 := AuthorSourceHead(content)
 	var bookID int64
 	_, err := database.GetDB().QueryOne(pg.Scan(&bookID), `SELECT id FROM opds_catalog_book
 		WHERE path = ? AND filename = ? AND md5 = ? ORDER BY id LIMIT 1`, archiveName, fileName, bookMD5)
 	if errors.Is(err, pg.ErrNoRows) {
-		return ""
+		return "", nil
 	}
 	if err != nil {
 		logAuthorSourceRefreshFailed(0, err)
-		return AuthorMetadataRefreshUnavailable
+		return AuthorMetadataRefreshUnavailable, nil
 	}
 	status := ""
-	err = database.GetDB().RunInTransaction(context.Background(), func(tx *pg.Tx) error {
+	err = database.GetDB().RunInTransaction(ctx, func(tx *pg.Tx) error {
+		if checkErr := database.CheckCatalogWriter(ctx, tx); checkErr != nil {
+			return checkErr
+		}
 		status = s.authorSource.RefreshExisting(tx, bookID, content, archiveName, fileName)
 		return nil
 	})
+	if errors.Is(err, database.ErrCatalogOwnershipLost) {
+		return "", err
+	}
 	if err != nil {
 		logAuthorSourceRefreshFailed(bookID, err)
-		return AuthorMetadataRefreshUnavailable
+		return AuthorMetadataRefreshUnavailable, nil
 	}
-	return status
+	return status, nil
 }
 
 // checkDuplicate checks if a book is a duplicate based on MD5 hash and fuzzy title/author matching

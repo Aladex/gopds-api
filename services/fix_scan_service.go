@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -89,9 +90,17 @@ func (s *FixScanService) SetScanEventPublisher(pub *ScanEventPublisher) {
 	s.publisher = pub
 }
 
-// RunFixScan re-parses every FB2 book in the database and updates metadata
+// RunFixScan re-parses every FB2 book in the database and updates metadata.
+// When ctx carries the catalog writer (database.CatalogWriter.Context), each
+// book's transaction checks it first; a writer that lost the catalog stops
+// every worker and the run returns an error wrapping
+// database.ErrCatalogOwnershipLost.
+//
+//nolint:funlen // the run's worker pool; only its stop on a lost ownership was added
 func (s *FixScanService) RunFixScan(ctx context.Context, workers int) (*FixScanReport, error) {
 	startTime := time.Now()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 
 	// 1. Query all FB2 books
 	db := database.GetDB()
@@ -153,7 +162,10 @@ func (s *FixScanService) RunFixScan(ctx context.Context, workers int) (*FixScanR
 					return
 				}
 				s.CurrentArchive.Store(group.relPath)
-				s.processArchiveGroup(ctx, group, addError)
+				if lost := s.processArchiveGroup(ctx, group, addError); lost != nil {
+					stop(lost)
+					return
+				}
 			}
 		}
 	}
@@ -171,7 +183,7 @@ func (s *FixScanService) RunFixScan(ctx context.Context, workers int) (*FixScanR
 			wg.Wait()
 			report := s.buildReport(books, groups, scanErrs, startTime)
 			report.AuthorSourceFailures = authorErrs
-			return report, ctx.Err()
+			return report, context.Cause(ctx)
 		case jobs <- group:
 		}
 	}
@@ -180,6 +192,9 @@ func (s *FixScanService) RunFixScan(ctx context.Context, workers int) (*FixScanR
 
 	report := s.buildReport(books, groups, scanErrs, startTime)
 	report.AuthorSourceFailures = authorErrs
+	if cause := context.Cause(ctx); errors.Is(cause, database.ErrCatalogOwnershipLost) {
+		return report, cause
+	}
 	s.publisher.PublishFixScanCompleted(report)
 	return report, nil
 }
@@ -223,7 +238,10 @@ func (s *FixScanService) groupByArchive(books []models.Book) []archiveGroup {
 	return result
 }
 
-func (s *FixScanService) processArchiveGroup(ctx context.Context, group archiveGroup, addError func(FixScanError)) {
+// processArchiveGroup refreshes one archive's books; a non-nil result is the
+// catalog writer's lost ownership, which stops the run.
+func (s *FixScanService) processArchiveGroup(ctx context.Context, group archiveGroup,
+	addError func(FixScanError)) error {
 	// Open ZIP once for all books in this archive
 	zr, err := archivestore.Default().OpenBatch(ctx, group.archivePath, len(group.books))
 	if err != nil {
@@ -237,7 +255,7 @@ func (s *FixScanService) processArchiveGroup(ctx context.Context, group archiveG
 			})
 			atomic.AddInt64(&s.ProgressCount, 1)
 		}
-		return
+		return nil
 	}
 	defer func() {
 		if closeErr := zr.Close(); closeErr != nil {
@@ -254,16 +272,24 @@ func (s *FixScanService) processArchiveGroup(ctx context.Context, group archiveG
 	for _, book := range group.books {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		default:
 		}
 
-		s.processBook(book, group.relPath, fileIndex, addError)
+		if lost := s.processBook(ctx, book, group.relPath, fileIndex, addError); lost != nil {
+			return lost
+		}
 		atomic.AddInt64(&s.ProgressCount, 1)
 	}
+	return nil
 }
 
-func (s *FixScanService) processBook(book models.Book, archivePath string, fileIndex map[string]*zip.File, addError func(FixScanError)) {
+// processBook refreshes one book; a non-nil result is the catalog writer's
+// lost ownership, found before anything of the book was written.
+//
+//nolint:gocyclo,funlen,gocritic // body and by-value book as before; only the token check was added
+func (s *FixScanService) processBook(ctx context.Context, book models.Book, archivePath string,
+	fileIndex map[string]*zip.File, addError func(FixScanError)) (lost error) {
 	zipFile, ok := fileIndex[book.FileName]
 	if !ok {
 		addError(FixScanError{
@@ -322,17 +348,6 @@ func (s *FixScanService) processBook(book models.Book, archivePath string, fileI
 	hasCoverInFB2 := len(parsed.Cover) > 0
 	newCoverFlag := book.Cover // start with current value
 
-	if hasCoverInFB2 {
-		// Save/overwrite cover file
-		if err := s.saveCover(book, parsed.Cover); err != nil {
-			logging.Warnf("Failed to save cover for book %d: %v", book.ID, err)
-			// Don't fail the whole book for a cover error
-		} else {
-			newCoverFlag = true
-		}
-	}
-	// If book.Cover is true and no cover in FB2, keep cover=true (never downgrade)
-
 	// Detect language
 	detectedLang := parsed.Language
 	if s.languageDetector != nil {
@@ -373,6 +388,33 @@ func (s *FixScanService) processBook(book models.Book, archivePath string, fileI
 			_ = tx.Rollback()
 		}
 	}()
+
+	// The catalog writer's token first: a writer that lost the catalog
+	// writes nothing of the book, its cover included.
+	err = database.CheckCatalogWriter(ctx, tx)
+	if errors.Is(err, database.ErrCatalogOwnershipLost) {
+		return err
+	}
+	if err != nil {
+		addError(FixScanError{
+			BookID:      book.ID,
+			FileName:    book.FileName,
+			ArchivePath: archivePath,
+			Error:       fmt.Sprintf("failed to check the catalog writer: %v", err),
+		})
+		return nil
+	}
+
+	if hasCoverInFB2 {
+		// Save/overwrite cover file
+		if coverErr := s.saveCover(book, parsed.Cover); coverErr != nil {
+			logging.Warnf("Failed to save cover for book %d: %v", book.ID, coverErr)
+			// Don't fail the whole book for a cover error
+		} else {
+			newCoverFlag = true
+		}
+	}
+	// If book.Cover is true and no cover in FB2, keep cover=true (never downgrade)
 
 	// Update book metadata
 	_, err = tx.Model(&models.Book{}).
@@ -454,6 +496,7 @@ func (s *FixScanService) processBook(book models.Book, archivePath string, fileI
 	}
 
 	atomic.AddInt64(&s.UpdatedCount, 1)
+	return nil
 }
 
 func (s *FixScanService) saveCover(book models.Book, coverData []byte) error {

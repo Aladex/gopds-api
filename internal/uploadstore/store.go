@@ -64,6 +64,12 @@ func (s *Store) Write(ctx context.Context, key string, admit Admit, body io.Read
 	if err := admit(ctx); err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrNotAdmitted, key, err)
 	}
+	return s.putChecked(ctx, key, body, size, sha, contentType)
+}
+
+// putChecked is Write after its admission: one PUT, then the read-back.
+func (s *Store) putChecked(ctx context.Context, key string, body io.ReadSeeker, size int64, sha []byte,
+	contentType string) error {
 	err := s.client.PutReader(ctx, key, body, size, hex.EncodeToString(sha), contentType)
 	if err != nil && !errors.Is(err, objectstore.ErrUnavailable) {
 		return err

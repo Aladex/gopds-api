@@ -50,7 +50,11 @@ func ReserveObject(ctx context.Context, db pg.DBI, hold UploadHold, kind models.
 
 func reserveObject(ctx context.Context, db pg.DBI, hold UploadHold, kind models.UploadObjectKind, reserved int64,
 	q Quotas, at *time.Time) (*models.UploadObject, error) {
-	if !kind.Valid() || kind == models.UploadObjectOriginal || reserved < 0 || !q.valid() {
+	// The original has its own path, and an archive is library content that
+	// only RecordApprovalArchive records: here it would be an uploads object
+	// the quotas leave out.
+	if !kind.Valid() || kind == models.UploadObjectOriginal || kind == models.UploadObjectArchive || reserved < 0 ||
+		!q.valid() {
 		return nil, ErrInvalidUpload
 	}
 	if err := hold.valid(); err != nil {
@@ -279,6 +283,9 @@ func ReconcileObject(ctx context.Context, db pg.DBI, store *uploadstore.Store, o
 	if _, err := db.QueryOneContext(ctx, obj, `SELECT * FROM book_upload_object WHERE id = ?`, objectID); err != nil {
 		return "", fmt.Errorf("reading an upload object: %w", err)
 	}
+	if obj.Kind == models.UploadObjectArchive {
+		return "", fmt.Errorf("%w: object %d", errArchiveNotReconciled, objectID)
+	}
 	if obj.State == models.UploadObjectWritten || obj.State == models.UploadObjectCommitted {
 		return ObjectFoundWritten, nil
 	}
@@ -305,11 +312,12 @@ func ReconcileObject(ctx context.Context, db pg.DBI, store *uploadstore.Store, o
 }
 
 // StaleReservations lists reserved and writing rows older than olderThan:
-// reconciliation checks each against the store.
+// reconciliation checks each against the store. Archive rows are not listed:
+// the archive is in the library, and its approval settles its row.
 func StaleReservations(ctx context.Context, db pg.DBI, olderThan time.Duration) ([]models.UploadObject, error) {
 	var out []models.UploadObject
 	if _, err := db.QueryContext(ctx, &out, `SELECT * FROM book_upload_object
-		WHERE state IN ('reserved', 'writing') AND created_at < clock_timestamp() - ? * interval '1 microsecond'
+		WHERE state IN ('reserved', 'writing') AND kind <> 'archive' AND created_at < clock_timestamp() - ? * interval '1 microsecond'
 		ORDER BY id`, micros(olderThan)); err != nil {
 		return nil, fmt.Errorf("listing stale upload reservations: %w", err)
 	}

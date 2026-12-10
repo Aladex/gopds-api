@@ -197,12 +197,15 @@ func finalStatuses() []string {
 
 // Bytes an object counts: its size once known, its reservation until then;
 // a released reservation counts nothing. A written generation nothing points
-// at keeps counting: nothing is ever deleted from the store.
+// at keeps counting: nothing is ever deleted from the store. An approval's
+// archive counts nothing here: it is in the library, not under the uploads
+// prefix.
 const (
 	objectBytes = `coalesce(sum(coalesce(o.size, o.reserved_bytes)), 0)`
 	userBytes   = `SELECT ` + objectBytes + ` FROM book_upload_object o JOIN book_upload u ON u.id = o.upload_id
-		WHERE u.uploader_id = ?0 AND u.status <> 'approved' AND o.state <> 'released'`
-	globalBytes = `SELECT ` + objectBytes + ` FROM book_upload_object o WHERE o.state <> 'released'`
+		WHERE u.uploader_id = ?0 AND u.status <> 'approved' AND o.state <> 'released' AND o.kind <> 'archive'`
+	globalBytes = `SELECT ` + objectBytes + ` FROM book_upload_object o
+		WHERE o.state <> 'released' AND o.kind <> 'archive'`
 )
 
 // jsonParam is a value for a jsonb parameter: NULL for nil, else its JSON
@@ -449,7 +452,7 @@ func decideRow(ctx context.Context, db pg.DBI, query string, params ...interface
 }
 
 // ClaimApproving returns the oldest decided upload waiting to be published,
-// or nil. The caller holds the site's publish lock (phase 4).
+// or nil. The caller is the catalog writer (CatalogWriter).
 func ClaimApproving(ctx context.Context, db pg.DBI) (*models.Upload, error) {
 	up := &models.Upload{}
 	_, err := db.QueryOneContext(ctx, up, `SELECT * FROM book_upload WHERE status = 'approving'

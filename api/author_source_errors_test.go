@@ -94,7 +94,8 @@ func TestFixScanAuthorFailuresReachTheScanErrorsList(t *testing.T) {
 	resetAuthorSourceFailures()
 
 	require.True(t, fixState.tryStart("fix", time.Now(), func() {}))
-	runFixScan(context.Background(), "fix", 1)
+	writer := takeTestWriter(t, db)
+	runFixScan(writer.Context(context.Background()), "fix", 1, writer)
 	status := fixState.snapshot()
 	require.Equal(t, len(ids), status.BooksUpdated, "the legacy updates committed")
 	require.Equal(t, len(ids), status.ErrorCount)
@@ -205,7 +206,8 @@ func TestFixScanAuthorFailuresAreNotStarvedByLegacyErrors(t *testing.T) {
 	resetAuthorSourceFailures()
 
 	require.True(t, fixState.tryStart("fix", time.Now(), func() {}))
-	runFixScan(context.Background(), "fix", 1)
+	writer := takeTestWriter(t, db)
+	runFixScan(writer.Context(context.Background()), "fix", 1, writer)
 	status := fixState.snapshot()
 	require.Equal(t, len(ids), status.BooksUpdated)
 	require.Equal(t, len(ids)+501, status.ErrorCount)

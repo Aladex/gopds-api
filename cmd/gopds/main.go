@@ -125,6 +125,12 @@ func run() (code int) {
 	initializeServices()
 	email.LogKindleSenderDomain()
 
+	// With uploads on, this process publishes approved uploads as the scan
+	// owner. Started after the services the scanner reports to; deferred
+	// after the database's own shutdown, so it stops before the pool closes.
+	approvals := startUploadApprovals(db, &cfg.Uploads, &cfg.Storage)
+	defer approvals.Stop()
+
 	// Start watching the directory for e-book conversion tasks
 	go tasks.WatchDirectory(cfg.App.MobiConversionDir, conversionWatchInterval)
 
