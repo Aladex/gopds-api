@@ -80,6 +80,11 @@ func TestPublicViewsAreAllowlisted(t *testing.T) {
 	w.want(http.StatusOK, mod, http.MethodPost, modPath(appeared)+"/action",
 		map[string]any{"action": "link", "book_id": book, "source": "catalog"})
 	waiting := w.file(filer, "Собачье сердце", "", map[string]any{"link": "https://shop.example/filer-link"})
+	// A linked upload stays the uploader's and the moderators' business.
+	linkedUpload := w.upload(voter, "draft")
+	w.want(http.StatusCreated, voter, http.MethodPost, reqPath(waiting, "/uploads"),
+		map[string]any{"upload_id": linkedUpload})
+	secrets = append(secrets, linkedUpload.String())
 	buying := w.file(filer, "Роковые яйца", "", map[string]any{"comment": "комментарий подавшего"})
 	w.want(http.StatusOK, mod, http.MethodPost, modPath(buying)+"/action", map[string]any{"action": "claim"})
 	removed := w.file(filer, "Записки юного врача", "", nil)
@@ -158,8 +163,8 @@ func TestRequestsAudienceOff(t *testing.T) {
 	w := newRequestsWorld(t, config.RequestsAudienceOff)
 	mod := w.moderator("off-mod")
 	routes := w.router.Routes()
-	if len(routes) != 14 {
-		t.Fatalf("%d request routes registered, want 14: %v", len(routes), routes)
+	if len(routes) != 15 {
+		t.Fatalf("%d request routes registered, want 15: %v", len(routes), routes)
 	}
 	id := uuid.New().String()
 	for _, r := range routes {

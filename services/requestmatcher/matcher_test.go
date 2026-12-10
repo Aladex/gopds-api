@@ -496,3 +496,55 @@ func TestRunOnceReport(t *testing.T) {
 		t.Errorf("report %s", out.String())
 	}
 }
+
+// linkedUpload inserts an upload of uploader in status, linked to req, the
+// link made a second before the upload was sent; approved and duplicate
+// carry the catalog book and the deciding moderator.
+func (w *world) linkedUpload(req *models.Request, uploader int64, status string, book int64) {
+	w.t.Helper()
+	mod := w.moderator()
+	var id int64
+	if _, err := w.db.QueryOne(pg.Scan(&id), `INSERT INTO book_upload
+		(uploader_id, status, original_name, kind, original_size, original_sha256, original_md5, sent_gen,
+		 sent_sha256, decided_sha256, decided_by, decided_by_name, decided_at, catalog_book_id, sent_at)
+		VALUES (?0, ?1, 'book.fb2', 'fb2', 1, sha256(gen_random_uuid()::text::bytea), 'md5', 1,
+			sha256('sent'::bytea), sha256('sent'::bytea), ?2, (SELECT username FROM auth_user WHERE id = ?2),
+			now(), ?3, now())
+		RETURNING id`, uploader, status, mod, book); err != nil {
+		w.t.Fatal(err)
+	}
+	w.exec(`INSERT INTO book_request_upload (upload_id, request_id, user_id, created_at)
+		VALUES (?, ?, ?, now() - interval '1 second')`, id, req.ID, uploader)
+}
+
+// The pass resolves upload links (Phase 5): an approved one closes its
+// request with the upload's book, a duplicate one proposes its book.
+func TestPassResolvesUploadLinks(t *testing.T) {
+	w := newWorld(t)
+	approved := w.file("Одобренная по ссылке", "")
+	duplicate := w.file("Дубль по ссылке", "")
+	approvedBook := w.rawBook(&bookSpec{title: approved.Title})
+	duplicateBook := w.rawBook(&bookSpec{title: duplicate.Title})
+	w.linkedUpload(approved, w.user(), "approved", approvedBook)
+	w.linkedUpload(duplicate, w.user(), "duplicate", duplicateBook)
+
+	res := w.pass()
+	if res.LinksResolved != 2 {
+		t.Errorf("links resolved %d, want 2", res.LinksResolved)
+	}
+	var status models.RequestStatus
+	var book *int64
+	if _, err := w.db.QueryOne(pg.Scan(&status, &book), `SELECT status, book_id FROM book_request WHERE id = ?`,
+		approved.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status != models.RequestAppeared || book == nil || *book != approvedBook {
+		t.Errorf("the approved link's request: %s, book %v; want appeared with %d", status, book, approvedBook)
+	}
+	if got := w.pending(duplicate); len(got) != 1 || got[0] != duplicateBook {
+		t.Errorf("the duplicate link's proposals %v, want %d", got, duplicateBook)
+	}
+	if again := w.pass(); again.LinksResolved != 0 {
+		t.Errorf("a second pass resolved %d links", again.LinksResolved)
+	}
+}

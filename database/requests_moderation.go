@@ -129,22 +129,26 @@ type closing struct {
 	mail      models.RequestMailKind
 	filerOnly bool
 	detail    map[string]any
+	// signer is the login to sign with when the actor's account is gone
+	// (actor 0): an approved upload whose moderator was deleted since.
+	signer *string
 }
 
 // closeRequest closes a request in tx with one guarded UPDATE, then
 // supersedes its pending proposals, resolves its complaints, writes the
 // outbox rows from the votes as they are after the update took the row, and
-// signs the event. No row is ErrRequestConflict.
+// signs the event. No row is ErrRequestConflict. An actor of 0 signs with
+// c.signer and leaves the actor columns NULL.
 func closeRequest(ctx context.Context, tx *pg.Tx, requestID, moderatorID int64, c *closing) error {
 	var closedID []int64
 	if _, err := tx.QueryContext(ctx, &closedID, `UPDATE book_request
 		SET status = ?2, closed_at = now(), status_changed_at = now(),
-			decided_by = ?1, decided_by_name = (SELECT username FROM auth_user WHERE id = ?1),
+			decided_by = NULLIF(?1, 0), decided_by_name = coalesce((SELECT username FROM auth_user WHERE id = ?1), ?9),
 			voters_at_close = voters, claimed_by = NULL, claimed_at = NULL, open_complaints = 0,
 			book_id = ?4, source = ?5, reason_class = ?6, reason_text = ?7, merged_into = ?8
 		WHERE id = ?0 AND status = ANY(?3) RETURNING id`,
 		requestID, moderatorID, string(c.to), pg.Array(statusStrings(c.from...)),
-		c.bookID, c.source, c.class, c.text, c.mergedInto); err != nil {
+		c.bookID, c.source, c.class, c.text, c.mergedInto, c.signer); err != nil {
 		return fmt.Errorf("closing a request as %s: %w", c.to, err)
 	}
 	if len(closedID) == 0 {
@@ -154,7 +158,7 @@ func closeRequest(ctx context.Context, tx *pg.Tx, requestID, moderatorID int64, 
 		WHERE request_id = ? AND state = 'pending'`, requestID); err != nil {
 		return fmt.Errorf("superseding proposals: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE book_request_complaint SET resolved_at = now(), resolved_by = ?
+	if _, err := tx.ExecContext(ctx, `UPDATE book_request_complaint SET resolved_at = now(), resolved_by = NULLIF(?, 0)
 		WHERE request_id = ? AND resolved_at IS NULL`, moderatorID, requestID); err != nil {
 		return fmt.Errorf("resolving complaints: %w", err)
 	}

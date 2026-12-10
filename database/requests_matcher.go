@@ -364,10 +364,21 @@ type LoadStats struct {
 // request with persons but no saved entity, filed before any entity carried
 // the name, is resolved from its text. The filing is not rewritten.
 func LoadOpenRequestsForMatch(ctx context.Context, db pg.DBI) ([]MatchRequest, LoadStats, error) {
+	return loadMatchRequests(ctx, db, "")
+}
+
+// loadMatchRequests is LoadOpenRequestsForMatch over the open requests that
+// also meet where (none when empty), whose parameters follow.
+func loadMatchRequests(ctx context.Context, db pg.DBI, where string, params ...interface{}) (
+	[]MatchRequest, LoadStats, error) {
 	var stats LoadStats
 	var rows []matchRequestRow
-	if _, err := db.QueryContext(ctx, &rows, `SELECT `+matchRequestColumns+` FROM book_request
-		WHERE status IN (?) ORDER BY id`, pg.In(openStatuses())); err != nil {
+	query := `SELECT ` + matchRequestColumns + ` FROM book_request WHERE status IN (?)`
+	if where != "" {
+		query += ` AND ` + where
+	}
+	if _, err := db.QueryContext(ctx, &rows, query+` ORDER BY id`,
+		append([]interface{}{pg.In(openStatuses())}, params...)...); err != nil {
 		return nil, stats, fmt.Errorf("loading open requests for the matcher: %w", err)
 	}
 	out := make([]MatchRequest, 0, len(rows))

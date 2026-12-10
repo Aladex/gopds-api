@@ -44,6 +44,8 @@ const (
 	titleAuthorLimit = 500
 	// sweepBatch is the requests one pass looks at for the sweep.
 	sweepBatch = 1000
+	// linkBatch is the upload links one pass resolves.
+	linkBatch = 200
 
 	percentile95 = 95
 	percentAll   = 100
@@ -270,7 +272,11 @@ func (p *pass) run(ctx context.Context, res *PassResult) error {
 	}
 	res.SweepTime = time.Since(t)
 
-	res.LinksResolved = p.resolveUploadLinks(ctx)
+	links, linkErr := p.s.ResolveUploadLinks(ctx, linkBatch)
+	res.LinksResolved = links
+	if linkErr != nil {
+		return linkErr
+	}
 	res.TitleAuthorReads, res.TitleAuthorP95 = len(res.titleAuthorTimes), p95(res.titleAuthorTimes)
 
 	return p.s.Write(ctx, func(tx *pg.Tx) error {
@@ -278,10 +284,6 @@ func (p *pass) run(ctx context.Context, res *PassResult) error {
 			Books: res.Books, Errors: res.Errors, GaveUp: res.GaveUp, Swept: swept})
 	})
 }
-
-// resolveUploadLinks pairs requests with books from readers' uploads; it
-// arrives with the uploads link (Task 5.1).
-func (*Matcher) resolveUploadLinks(context.Context) int { return 0 }
 
 // drain matches every mark due at the pass's start against the open requests
 // of its book's title.

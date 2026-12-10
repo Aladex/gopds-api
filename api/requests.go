@@ -117,6 +117,7 @@ func SetupRequestRoutes(r gin.IRouter, h *RequestsAPI) {
 	write.DELETE("/:id/vote", h.unvote)
 	write.POST("/:id/complaint", h.complain)
 	write.POST("/mine/seen", h.seen)
+	write.POST("/:id/uploads", h.linkUpload)
 
 	moderation := r.Group("/api/moderation/requests", middlewares.AuthMiddleware(),
 		middlewares.ModeratorMiddleware(), h.Admit)

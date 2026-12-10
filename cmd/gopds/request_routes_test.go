@@ -23,7 +23,7 @@ func requestRoutes(engine *gin.Engine) []string {
 }
 
 // While requests.audience is off, not one request route exists in the real
-// route table; on, all fourteen do, alongside every other route.
+// route table; on, all fifteen do, alongside every other route.
 func TestRequestRoutesFollowTheAudience(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previous := cfg
@@ -39,8 +39,8 @@ func TestRequestRoutesFollowTheAudience(t *testing.T) {
 	}{
 		{"no configuration", nil, 0},
 		{"off", &config.Config{Requests: config.RequestsConfig{Audience: config.RequestsAudienceOff}}, 0},
-		{"moderators", &config.Config{Requests: config.RequestsConfig{Audience: config.RequestsAudienceModerators}}, 14},
-		{"everyone", &config.Config{Requests: config.RequestsConfig{Audience: config.RequestsAudienceEveryone}}, 14},
+		{"moderators", &config.Config{Requests: config.RequestsConfig{Audience: config.RequestsAudienceModerators}}, 15},
+		{"everyone", &config.Config{Requests: config.RequestsConfig{Audience: config.RequestsAudienceEveryone}}, 15},
 	} {
 		cfg = c.conf
 		engine := gin.New()
