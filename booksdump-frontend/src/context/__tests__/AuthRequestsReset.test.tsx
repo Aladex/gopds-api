@@ -7,7 +7,7 @@ import * as authApi from '@/api/auth';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { resetRequestsAccess } from '@/features/requests/useRequestsAvailable';
 
-// Whether «Мам, купи» is open was answered for one account. The answer goes
+// Whether «Заявки» is open was answered for one account. The answer goes
 // at the identity boundary, beside the transport's own reset, and stays
 // through a change of the same reader's profile.
 

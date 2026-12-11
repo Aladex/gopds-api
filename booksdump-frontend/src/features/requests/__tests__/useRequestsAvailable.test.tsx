@@ -49,7 +49,7 @@ describe('useRequestsAvailable and the section row', () => {
         act(() => resetRequestsAccess());
     });
 
-    it('has no «Мам, купи» item while the summary answers 404', async () => {
+    it('has no «Заявки» item while the summary answers 404', async () => {
         getSummary.mockRejectedValue(new ApiError('not found', 404));
         render(<Nav user={{ username: 'reader' }} />);
         await waitFor(() => expect(getSummary).toHaveBeenCalledTimes(1));

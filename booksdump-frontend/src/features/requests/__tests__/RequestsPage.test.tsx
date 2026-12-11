@@ -70,6 +70,19 @@ describe('RequestsPage', () => {
         await act(() => i18n.changeLanguage('ru'));
     });
 
+    it('is called «Заявки», and its status tabs are named apart from the heading', async () => {
+        api.listRequests.mockResolvedValue(page([publicRequest()]));
+        const { unmount } = renderPage();
+        expect(await screen.findByRole('heading', { level: 1, name: 'Заявки' })).toBeInTheDocument();
+        expect(screen.getByRole('tablist', { name: 'Статус заявок' })).toBeInTheDocument();
+        unmount();
+
+        await act(() => i18n.changeLanguage('en'));
+        renderPage();
+        expect(await screen.findByRole('heading', { level: 1, name: 'Requests' })).toBeInTheDocument();
+        expect(screen.getByRole('tablist', { name: 'Request status' })).toBeInTheDocument();
+    });
+
     it('votes and takes the vote back, the count always the server’s', async () => {
         api.listRequests.mockResolvedValue(page([publicRequest({ voters: 5 })]));
         // Others voted meanwhile: the answers carry counts the page could not guess.

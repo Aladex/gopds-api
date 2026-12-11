@@ -325,7 +325,7 @@ describe('SectionRow on a page of the reader’s own', () => {
     });
 });
 
-describe('SectionRow «Мам, купи»', () => {
+describe('SectionRow «Заявки»', () => {
     it('draws the section after Подборки once requests are open, and marks it current', () => {
         requests.state = { available: true, known: true };
         renderRow('/requests?tab=buying');
