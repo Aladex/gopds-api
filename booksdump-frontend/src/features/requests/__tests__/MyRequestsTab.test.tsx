@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router';
 
 import i18n from '@/app/i18n';
 import * as requestsApi from '@/api/requests';
@@ -39,21 +39,24 @@ vi.mock('@/features/requests/RequestSheet', () => ({
     default: ({ open }: { open: boolean }) =>
         open ? <div role="dialog" aria-label="request sheet" /> : null,
 }));
-vi.mock('@/features/catalogue/BookPreviewDialog', () => ({
-    default: ({ open, bookId }: { open: boolean; bookId: number | null }) =>
-        open ? <div role="dialog" aria-label={`reader ${String(bookId)}`} /> : null,
-}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const api = vi.mocked(requestsApi);
 
 const mine = (items: OwnRequest[], openOwn = 2) => ({ items, open_own: openOwn, open_limit: 10 });
 
+// The book's own page stands in for itself: what matters here is the road to it.
+const BookPage: React.FC = () => {
+    const { id } = useParams<{ id: string }>();
+    return <div>book page {id}</div>;
+};
+
 const renderTab = () =>
     render(
         <MemoryRouter initialEntries={['/requests/mine']}>
             <Routes>
                 <Route path="/requests/mine" element={<MyRequestsTab />} />
+                <Route path="/books/book/:id" element={<BookPage />} />
                 <Route path="/404" element={<div>not found</div>} />
             </Routes>
         </MemoryRouter>,
@@ -195,7 +198,7 @@ describe('MyRequestsTab', () => {
         ).toBeNull();
     });
 
-    it('gives the moderator’s answer, the book to read, and the merged-into request', async () => {
+    it('gives the moderator’s answer, the way to the book, and the merged-into request', async () => {
         api.listMine.mockResolvedValue(
             mine([
                 ownRequest({
@@ -240,10 +243,10 @@ describe('MyRequestsTab', () => {
         ).toBeInTheDocument();
         expect(within(rowOf('Реклама')).getByText('грубость или реклама')).toBeInTheDocument();
 
-        await userEvent.click(
-            within(rowOf('Берлин, Аденауэрплатц')).getByRole('button', { name: 'Читать' }),
-        );
-        expect(screen.getByRole('dialog', { name: 'reader 77' })).toBeInTheDocument();
+        // The book is opened on its own page, from a real link.
+        const open = within(rowOf('Берлин, Аденауэрплатц')).getByRole('link', { name: 'Открыть' });
+        expect(open).toHaveAttribute('href', '/books/book/77');
+        expect(screen.queryByRole('button', { name: 'Читать' })).toBeNull();
 
         const target = within(rowOf('Берлин Аденауэр')).getByRole('link', {
             name: 'Объединена с заявкой «Берлин, Аденауэрплатц»',
@@ -253,6 +256,20 @@ describe('MyRequestsTab', () => {
             await within(rowOf('Стихи')).findByText('Объединена с заявкой «Стихи разных лет»'),
         ).toBeInTheDocument();
         expect(api.getRequest).toHaveBeenCalledWith('gone');
+    });
+
+    it('opens the appeared book on its own page', async () => {
+        api.listMine.mockResolvedValue(
+            mine([ownRequest({ id: 'ap', title: 'Берлин, Аденауэрплатц', status: 'appeared', book_id: 77 })]),
+        );
+        renderTab();
+
+        await screen.findByRole('heading', { name: 'Берлин, Аденауэрплатц' });
+        await userEvent.click(
+            within(rowOf('Берлин, Аденауэрплатц')).getByRole('link', { name: 'Открыть' }),
+        );
+
+        expect(await screen.findByText('book page 77')).toBeInTheDocument();
     });
 
     it('is not found while requests are closed', async () => {

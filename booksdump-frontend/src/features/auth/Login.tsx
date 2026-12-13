@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Lock, User } from 'lucide-react';
 
@@ -11,6 +11,7 @@ import CenteredBox from '@/features/auth/CenteredBox';
 import { AuthField, AuthForm } from '@/features/auth/AuthForm';
 import ActivationResend from '@/features/auth/ActivationResend';
 import { loginErrorKey, pickTagline, replaceExclamations } from '@/features/auth/leprosorium';
+import { safeNext } from '@/features/auth/nextAddress';
 
 const Login: React.FC = () => {
     const [username, setUsername] = useState('');
@@ -18,6 +19,10 @@ const Login: React.FC = () => {
     const { t, i18n } = useTranslation();
     const { setUser, isAuthenticated, isLoaded } = useAuth();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    // Where the visitor was sent to the login screen from, when that is an
+    // address on this site; the catalogue's first page otherwise.
+    const afterLogin = safeNext(searchParams.get('next'));
     const [loginError, setLoginError] = useState('');
     // Set when the right password met an unconfirmed account: the error line
     // then offers to send the link again, for exactly these credentials.
@@ -27,12 +32,13 @@ const Login: React.FC = () => {
     // other language instead of a new one.
     const [draw] = useState(Math.random);
 
-    // Redirect if user is already authenticated
+    // Redirect if user is already authenticated. In place of the login entry,
+    // so that Back from wherever it goes does not land on the form again.
     useEffect(() => {
         if (isLoaded && isAuthenticated) {
-            navigate('/books/page/1');
+            navigate(afterLogin, { replace: true });
         }
-    }, [isAuthenticated, isLoaded, navigate]);
+    }, [isAuthenticated, isLoaded, navigate, afterLogin]);
 
     // Don't render the form if user is authenticated or still loading
     if (!isLoaded || isAuthenticated) {
@@ -65,7 +71,9 @@ const Login: React.FC = () => {
                 books_lang: userData.books_lang,
                 have_favs: userData.have_favs,
             });
-            navigate('/books/page/1');
+            // In place of the login entry, so that the way back leads to
+            // where the visitor was before the login screen, not onto it.
+            navigate(afterLogin, { replace: true });
         } catch (error) {
             if (isApiError(error) && error.status === 403) {
                 const body = error.body as { message?: string; email?: string } | undefined;

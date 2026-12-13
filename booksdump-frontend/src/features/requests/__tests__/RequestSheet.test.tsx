@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router';
 
 import i18n from '@/app/i18n';
 import { ApiError } from '@/api/errors';
@@ -35,10 +35,6 @@ vi.mock('@/context/AuthContext', () => ({
         user: { username: 'irina_k', is_moderator: false, books_lang: auth.booksLang },
     }),
 }));
-vi.mock('@/features/catalogue/BookPreviewDialog', () => ({
-    default: ({ open, bookId }: { open: boolean; bookId: number | null }) =>
-        open ? <div role="dialog" aria-label={`reader ${String(bookId)}`} /> : null,
-}));
 vi.mock('@/context/SearchBarContext', () => ({
     useSearchBar: () => ({ languages: ['ru', 'en', 'uk'] }),
 }));
@@ -55,6 +51,31 @@ const renderSheet = (query?: string) => {
         </MemoryRouter>,
     );
     return { onOpenChange, onDone };
+};
+
+// The book's own page stands in for itself: what matters here is the road to it.
+const BookPage: React.FC = () => {
+    const { id } = useParams<{ id: string }>();
+    return <div>book page {id}</div>;
+};
+
+/** The sheet on a page of its own, so that leaving it can be watched. */
+const renderSheetOnPage = (query?: string) => {
+    const onOpenChange = vi.fn();
+    render(
+        <MemoryRouter initialEntries={['/requests/mine']}>
+            <Routes>
+                <Route
+                    path="/requests/mine"
+                    element={
+                        <RequestSheet open onOpenChange={onOpenChange} onDone={vi.fn()} query={query} />
+                    }
+                />
+                <Route path="/books/book/:id" element={<BookPage />} />
+            </Routes>
+        </MemoryRouter>,
+    );
+    return { onOpenChange };
 };
 
 const fill = async (title: string, author = '') => {
@@ -156,8 +177,14 @@ describe('RequestSheet', () => {
         expect(await screen.findByText('Похоже, она уже есть в библиотеке')).toBeInTheDocument();
         expect(screen.getByText('Вы просите')).toBeInTheDocument();
         expect(screen.getByText('Берлин, Аденауэрплатц')).toBeInTheDocument();
-        await userEvent.click(screen.getAllByRole('button', { name: 'Читать' })[0]);
-        expect(screen.getByRole('dialog', { name: 'reader 41' })).toBeInTheDocument();
+        // Each book the catalogue seems to have is opened on its own page,
+        // from a real link — not read straight away from the sheet.
+        const opens = screen.getAllByRole('link', { name: 'Открыть' });
+        expect(opens.map((link) => link.getAttribute('href'))).toEqual([
+            '/books/book/41',
+            '/books/book/42',
+        ]);
+        expect(screen.queryByRole('button', { name: 'Читать' })).toBeNull();
 
         await userEvent.click(screen.getByRole('button', { name: 'Всё равно отправить' }));
         expect(api.createRequest).toHaveBeenCalledWith({
@@ -168,6 +195,29 @@ describe('RequestSheet', () => {
             lang: 'ru',
             saw_book_ids: [41, 42],
         });
+    });
+
+    it('opens the catalogue’s book on its own page, and closes on the way', async () => {
+        api.check.mockResolvedValue({
+            ...nothingFound,
+            catalog: [
+                {
+                    book_id: 41,
+                    title: 'Берлин, Аденауэрплатц',
+                    authors: 'Владимир Сорокин',
+                    lang: 'ru',
+                    added: daysAgo(7),
+                },
+            ],
+        });
+        const { onOpenChange } = renderSheetOnPage();
+        await fill('Берлин. Аденауэрплац', 'Владимир Сорокин');
+        await userEvent.click(screen.getByRole('button', { name: 'Отправить заявку' }));
+
+        await userEvent.click(await screen.findByRole('link', { name: 'Открыть' }));
+
+        expect(await screen.findByText('book page 41')).toBeInTheDocument();
+        expect(onOpenChange).toHaveBeenCalledWith(false);
     });
 
     it('creates straight away when nothing matches', async () => {

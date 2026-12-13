@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 
 import BookCard from '@/features/catalogue/BookCard';
 import type { Book } from '@/api/books';
@@ -57,27 +57,27 @@ const book: Book = {
     favorite_count: 0,
 };
 
-const renderCard = ({ isWide = true } = {}) =>
-    render(
-        <MemoryRouter>
-            <BookCard
-                book={book}
-                isWide={isWide}
-                showLanguage={false}
-                isSuperuser={false}
-                formatDate={(value) => value}
-                isBookConverting={() => false}
-                onDownload={vi.fn()}
-                onPreview={vi.fn()}
-                onEpubRequest={vi.fn()}
-                onMobiRequest={vi.fn()}
-                onToggleFavourite={vi.fn()}
-                onToggleApproved={vi.fn()}
-                onRescan={vi.fn()}
-                onEdit={vi.fn()}
-            />
-        </MemoryRouter>,
-    );
+const card = ({ isWide = true, book: shown = book } = {}) => (
+    <BookCard
+        book={shown}
+        isWide={isWide}
+        showLanguage={false}
+        isSuperuser={false}
+        formatDate={(value) => value}
+        isBookConverting={() => false}
+        onDownload={vi.fn()}
+        onPreview={vi.fn()}
+        onEpubRequest={vi.fn()}
+        onMobiRequest={vi.fn()}
+        onToggleFavourite={vi.fn()}
+        onToggleApproved={vi.fn()}
+        onRescan={vi.fn()}
+        onEdit={vi.fn()}
+    />
+);
+
+const renderCard = (props: Parameters<typeof card>[0] = {}) =>
+    render(<MemoryRouter>{card(props)}</MemoryRouter>);
 
 /** The one control that opens and shuts the card. */
 const disclosure = () => screen.getByRole('button', { name: /bookMore|bookLess/ });
@@ -214,5 +214,63 @@ describe('the values on the card', () => {
 
         const line = screen.getByRole('link', { name: 'Мир Полудня' }).parentElement!;
         expect(line).toHaveTextContent('bookSeriesLabel: Мир Полудня');
+    });
+});
+
+/*
+ * A card has an address of its own, /books/book/<id>, and its title is the
+ * way there. A link, not a button that navigates: it can be opened in a new
+ * tab and copied, and it is the browser that keeps the road back.
+ */
+describe('the card’s own address', () => {
+    const mousetrap: Book = { ...book, id: 828467, title: 'Мышеловка' };
+
+    /** Where the router stands, and the browser's own way back. */
+    const Where: React.FC = () => {
+        const { pathname, search } = useLocation();
+        const navigate = useNavigate();
+        return (
+            <div>
+                <output data-testid="where">{pathname + search}</output>
+                <button type="button" onClick={() => navigate(-1)}>
+                    back
+                </button>
+            </div>
+        );
+    };
+
+    it('the card title links to the book page', () => {
+        renderCard({ book: mousetrap });
+
+        const link = screen.getByRole('link', { name: 'Мышеловка' });
+        expect(link).toHaveAttribute('href', '/books/book/828467');
+        // Inside the heading, which stays the heading the list is scanned by.
+        expect(screen.getByRole('heading', { name: 'Мышеловка' })).toContainElement(link);
+        // Set as the heading is: Tailwind runs without preflight, so the link
+        // says for itself that it is neither blue nor underlined at rest.
+        expect(link.className).toContain('no-underline');
+    });
+
+    it('Back from the book page returns to the same search', async () => {
+        const search = `/search?q=${encodeURIComponent('мышеловка')}`;
+        render(
+            <MemoryRouter initialEntries={[search]}>
+                <Where />
+                <Routes>
+                    <Route path="/search" element={card({ book: mousetrap })} />
+                    <Route path="/books/book/:id" element={<div>the book’s page</div>} />
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        await userEvent.click(screen.getByRole('link', { name: 'Мышеловка'}));
+
+        expect(await screen.findByText('the book’s page')).toBeInTheDocument();
+        expect(screen.getByTestId('where')).toHaveTextContent('/books/book/828467');
+
+        await userEvent.click(screen.getByRole('button', { name: 'back' }));
+
+        expect(await screen.findByRole('link', { name: 'Мышеловка' })).toBeInTheDocument();
+        expect(screen.getByTestId('where')).toHaveTextContent(search);
     });
 });

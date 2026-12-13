@@ -197,7 +197,7 @@ describe('ModerationDetail', () => {
         expect(screen.getByRole('cell', { name: 'Николай Глазков' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Открыть в библиотеке' })).toHaveAttribute(
             'href',
-            '/books/page/1?book_id=42',
+            '/books/book/42',
         );
     });
 
@@ -297,7 +297,7 @@ describe('ModerationDetail', () => {
 
         expect(
             await screen.findByRole('link', { name: /Стихи разных лет, Николай Глазков/ }),
-        ).toHaveAttribute('href', '/books/page/1?book_id=9');
+        ).toHaveAttribute('href', '/books/book/9');
         expect(
             screen.getByText('Пользователь отметил, что у него другое издание или перевод.'),
         ).toBeInTheDocument();

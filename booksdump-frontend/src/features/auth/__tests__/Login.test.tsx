@@ -46,9 +46,9 @@ const account = {
     have_favs: true,
 };
 
-function renderLogin() {
+function renderLogin(path = '/login') {
     return render(
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
             <Login />
         </MemoryRouter>,
     );
@@ -161,7 +161,7 @@ describe('Login outcomes', () => {
                 have_favs: true,
             }),
         );
-        expect(navigate).toHaveBeenCalledWith('/books/page/1');
+        expect(navigate).toHaveBeenCalledWith('/books/page/1', { replace: true });
     });
 
     it.each([
@@ -182,12 +182,48 @@ describe('Login outcomes', () => {
     });
 });
 
+/*
+ * The login screen remembers where the visitor was going — the address sits in
+ * its own query — and takes them there after signing in, provided it is an
+ * address on this site.
+ */
+describe('Login and the address it was sent from', () => {
+    const next = (address: string) => `/login?next=${encodeURIComponent(address)}`;
+
+    it('takes the signed-in reader back to that address, in place of the form', async () => {
+        renderLogin(next('/books/book/42'));
+
+        await userEvent.type(screen.getByLabelText('username'), 'reader');
+        await userEvent.type(screen.getByLabelText('password'), 'secret{Enter}');
+
+        await waitFor(() => expect(auth.setUser).toHaveBeenCalled());
+        expect(navigate).toHaveBeenCalledWith('/books/book/42', { replace: true });
+    });
+
+    it('does the same for a reader who is already signed in', () => {
+        auth.isAuthenticated = true;
+        renderLogin(next('/search?q=a%20b'));
+
+        expect(navigate).toHaveBeenCalledWith('/search?q=a%20b', { replace: true });
+    });
+
+    it.each(['//evil.example', 'https://evil.example', '/\\evil.example', 'javascript:alert(1)'])(
+        'will not take anyone to %s',
+        (address) => {
+            auth.isAuthenticated = true;
+            renderLogin(next(address));
+
+            expect(navigate).toHaveBeenCalledWith('/books/page/1', { replace: true });
+        },
+    );
+});
+
 describe('Login for someone already signed in', () => {
     it('redirects rather than offering the form again', () => {
         auth.isAuthenticated = true;
         const { container } = renderLogin();
 
-        expect(navigate).toHaveBeenCalledWith('/books/page/1');
+        expect(navigate).toHaveBeenCalledWith('/books/page/1', { replace: true });
         expect(container.querySelector('form')).toBeNull();
     });
 

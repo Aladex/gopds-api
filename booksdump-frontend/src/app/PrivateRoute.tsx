@@ -1,6 +1,6 @@
 // src/components/PrivateRoute.tsx
 import React, { Suspense, memo, useEffect, useState } from 'react';
-import { Navigate, useSearchParams } from 'react-router';
+import { Navigate, useLocation, useSearchParams } from 'react-router';
 
 import { useAuth } from '@/context/AuthContext';
 import Header from '@/shared/layout/Header';
@@ -12,6 +12,7 @@ import { ProfileOpenerContext, type ProfileSection } from '@/features/profile/Pr
 import LoadingSpinner from '@/shared/components/LoadingSpinner';
 import { CatalogueSearchProvider } from '@/features/catalogue/CatalogueSearchContext';
 import LanguagePrompt from '@/features/catalogue/LanguagePrompt';
+import { loginAddress } from '@/features/auth/nextAddress';
 import { useDonateMethods } from '@/shared/hooks/useDonateMethods';
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery';
 import { PHONE_QUERY } from '@/shared/layout/breakpoints';
@@ -30,6 +31,7 @@ const PrivateRoute: React.FC<{
     requireModerator?: boolean;
 }> = memo(({ children, requireSuperuser = false, requireModerator = false }) => {
     const { isAuthenticated, user, isLoaded, isLoading } = useAuth();
+    const location = useLocation();
     const isMobile = useMediaQuery(PHONE_QUERY);
     const donateMethods = useDonateMethods(isAuthenticated);
     const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
@@ -83,7 +85,9 @@ const PrivateRoute: React.FC<{
     }
 
     if (!isAuthenticated) {
-        return <Navigate to="/login" />;
+        // The address goes along to the login screen, which brings the
+        // visitor back here after signing in.
+        return <Navigate to={loginAddress(location)} />;
     }
 
     if (requireSuperuser && !user?.is_superuser) {

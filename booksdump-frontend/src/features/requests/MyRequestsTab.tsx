@@ -17,7 +17,7 @@ import {
     type MinePage,
     type OwnRequest,
 } from '@/api/requests';
-import BookPreviewDialog from '@/features/catalogue/BookPreviewDialog';
+import { bookPath } from '@/features/catalogue/addresses';
 import RequestSheet from '@/features/requests/RequestSheet';
 import RequestStatusChip from '@/features/requests/RequestStatusChip';
 import OwnPagesHeader, { MY_REQUESTS_PATH } from '@/features/requests/OwnPagesHeader';
@@ -78,8 +78,7 @@ const MyRequestRow: React.FC<{
     rows: OwnRequest[];
     withdrawn: boolean;
     onWithdraw: (request: OwnRequest) => void;
-    onRead: (request: OwnRequest) => void;
-}> = ({ request, rows, withdrawn, onWithdraw, onRead }) => {
+}> = ({ request, rows, withdrawn, onWithdraw }) => {
     const { t, i18n } = useTranslation();
     const language = i18n?.language ?? 'ru';
     const [busy, setBusy] = useState(false);
@@ -134,9 +133,11 @@ const MyRequestRow: React.FC<{
                             )}
                         </div>
                         {request.status === 'appeared' && request.book_id && (
-                            <Button size="sm" onClick={() => onRead(request)}>
-                                <BookOpen aria-hidden="true" />
-                                {t('requests.read')}
+                            <Button size="sm" asChild>
+                                <Link to={bookPath(request.book_id)}>
+                                    <BookOpen aria-hidden="true" />
+                                    {t('requests.open')}
+                                </Link>
                             </Button>
                         )}
                     </div>
@@ -197,7 +198,6 @@ const MyRequestsTab: React.FC = () => {
     const [refresh, setRefresh] = useState(0);
     const [withdrawn, setWithdrawn] = useState<ReadonlySet<string>>(new Set());
     const [asking, setAsking] = useState(0);
-    const [reading, setReading] = useState<OwnRequest | null>(null);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -294,7 +294,6 @@ const MyRequestsTab: React.FC = () => {
                                 rows={rows}
                                 withdrawn={withdrawn.has(row.id)}
                                 onWithdraw={onWithdraw}
-                                onRead={setReading}
                             />
                         ))}
                     </ul>
@@ -308,11 +307,6 @@ const MyRequestsTab: React.FC = () => {
                         onDone={reload}
                     />
                 )}
-                <BookPreviewDialog
-                    open={reading !== null}
-                    bookId={reading?.book_id ?? null}
-                    onClose={() => setReading(null)}
-                />
             </div>
         </div>
     );

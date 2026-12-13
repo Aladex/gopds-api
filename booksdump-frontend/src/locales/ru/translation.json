@@ -1553,7 +1553,7 @@
   "requests.complainFailed": "Не получилось отправить жалобу.",
   "requests.close": "Закрыть",
   "requests.cancel": "Отмена",
-  "requests.read": "Читать",
+  "requests.open": "Открыть",
   "requests.appearedLine_one": "{{source}}, ждал {{count}}",
   "requests.appearedLine_few": "{{source}}, ждали {{count}}",
   "requests.appearedLine_many": "{{source}}, ждали {{count}}",

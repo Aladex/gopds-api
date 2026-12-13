@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router';
 
 import i18n from '@/app/i18n';
 import RequestsPage from '@/features/requests/RequestsPage';
@@ -37,10 +37,6 @@ vi.mock('@/features/requests/useRequestsAvailable', () => ({
 vi.mock('@/context/AuthContext', () => ({
     useAuth: () => ({ user: { username: 'irina_k', is_moderator: false } }),
 }));
-vi.mock('@/features/catalogue/BookPreviewDialog', () => ({
-    default: ({ open, bookId }: { open: boolean; bookId: number | null }) =>
-        open ? <div role="dialog" aria-label={`reader ${String(bookId)}`} /> : null,
-}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const api = vi.mocked(requestsApi);
@@ -50,11 +46,18 @@ const page = (items: RequestPage['items'], counts = { waiting: 12, buying: 2, ap
     counts,
 });
 
+// The book's own page stands in for itself: what matters here is the road to it.
+const BookPage: React.FC = () => {
+    const { id } = useParams<{ id: string }>();
+    return <div>book page {id}</div>;
+};
+
 const renderPage = (path = '/requests') =>
     render(
         <MemoryRouter initialEntries={[path]}>
             <Routes>
                 <Route path="/requests" element={<RequestsPage />} />
+                <Route path="/books/book/:id" element={<BookPage />} />
                 <Route path="/404" element={<div>not found</div>} />
             </Routes>
         </MemoryRouter>,
@@ -143,7 +146,7 @@ describe('RequestsPage', () => {
         expect(await screen.findByText('Автор не указан')).toBeInTheDocument();
     });
 
-    it('says where each appeared book came from, how many waited, and reads it', async () => {
+    it('says where each appeared book came from, how many waited, and opens its page', async () => {
         const closed = daysAgo(3);
         const date = new Date(closed);
         const dd = `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}`;
@@ -191,8 +194,34 @@ describe('RequestsPage', () => {
         // An appeared row has nothing to vote on.
         expect(screen.queryByRole('button', { name: 'Я тоже жду' })).not.toBeInTheDocument();
 
-        await userEvent.click(line('Зимняя дорога').getByRole('button', { name: 'Читать' }));
-        expect(screen.getByRole('dialog', { name: 'reader 603' })).toBeInTheDocument();
+        // An appeared book is opened on its own page, from a real link — not
+        // read straight away from the list.
+        const open = line('Зимняя дорога').getByRole('link', { name: 'Открыть' });
+        expect(open).toHaveAttribute('href', '/books/book/603');
+        expect(screen.queryByRole('button', { name: 'Читать' })).toBeNull();
+
+        await userEvent.click(open);
+        expect(await screen.findByText('book page 603')).toBeInTheDocument();
+    });
+
+    it('offers «Открыть» only where there is a book to open', async () => {
+        // An appeared request names its book; should one arrive without it,
+        // there is nothing to open and nothing pretends to.
+        api.listRequests.mockResolvedValue(
+            page([
+                publicRequest({
+                    id: 'no-book',
+                    title: 'Без книги',
+                    status: 'appeared',
+                    source: 'archive',
+                    closed_at: daysAgo(2),
+                }),
+            ]),
+        );
+        renderPage('/requests?tab=appeared');
+
+        expect(await screen.findByRole('heading', { name: 'Без книги' })).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Открыть' })).toBeNull();
     });
 
     it('keeps the tab in the address and counts the open tabs', async () => {

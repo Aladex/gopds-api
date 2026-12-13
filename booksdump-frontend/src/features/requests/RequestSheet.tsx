@@ -27,7 +27,7 @@ import {
     type PublicRequest,
     type RequestForm,
 } from '@/api/requests';
-import BookPreviewDialog from '@/features/catalogue/BookPreviewDialog';
+import { bookPath } from '@/features/catalogue/addresses';
 import { authorOrNone, day, statusLabel } from '@/features/requests/requestText';
 import {
     refreshRequestsAccess,
@@ -60,9 +60,10 @@ const FALLBACK_LANG = 'ru';
  * dialog-or-sheet. Before anything is filed the form is checked: a book
  * already asked for turns the action into «Я тоже жду», which joins that
  * request with the reader's link and comment; a book the catalogue seems to
- * have is shown with «Читать», and «Всё равно отправить» files anyway,
- * naming the books the reader saw. Otherwise the request is filed. The
- * server's refusals land at their fields; the limits say what they mean.
+ * have is shown with «Открыть», which goes to the book's own page, and «Всё
+ * равно отправить» files anyway, naming the books the reader saw. Otherwise
+ * the request is filed. The server's refusals land at their fields; the
+ * limits say what they mean.
  */
 const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone, query }) => {
     const { t, i18n } = useTranslation();
@@ -96,7 +97,6 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [limit, setLimit] = useState<Limit>(null);
     const [busy, setBusy] = useState(false);
-    const [reading, setReading] = useState<CatalogHit | null>(null);
 
     const summary = access.summary;
     const atOpenLimit =
@@ -424,13 +424,17 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
                                     <span className="text-[13px] text-muted-foreground">
                                         {t('requests.exists.added', { date: day(hit.added, true) })}
                                     </span>
-                                    <Button
-                                        size="sm"
-                                        className="mt-1 self-start"
-                                        onClick={() => setReading(hit)}
-                                    >
-                                        <BookOpen aria-hidden="true" />
-                                        {t('requests.read')}
+                                    {/* A link, so the book's page can be
+                                        opened beside the sheet as well; taken
+                                        here, the sheet closes on the way. */}
+                                    <Button size="sm" className="mt-1 self-start" asChild>
+                                        <Link
+                                            to={bookPath(hit.book_id)}
+                                            onClick={() => onOpenChange(false)}
+                                        >
+                                            <BookOpen aria-hidden="true" />
+                                            {t('requests.open')}
+                                        </Link>
                                     </Button>
                                 </li>
                             ))}
@@ -440,13 +444,6 @@ const RequestSheet: React.FC<RequestSheetProps> = ({ open, onOpenChange, onDone,
                     {limitLine}
                 </div>
             )}
-
-            <BookPreviewDialog
-                open={reading !== null}
-                bookId={reading?.book_id ?? null}
-                bookLang={reading?.lang}
-                onClose={() => setReading(null)}
-            />
         </ResponsiveSheet>
     );
 };

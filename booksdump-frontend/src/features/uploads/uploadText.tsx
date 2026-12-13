@@ -6,6 +6,7 @@ import { Check, Clock } from 'lucide-react';
 
 import { Badge } from '@/shared/ui/badge';
 import { cn } from '@/shared/lib/utils';
+import { bookPath } from '@/features/catalogue/addresses';
 import type { UploadMeta, UploadPerson } from '@/api/uploads';
 
 /** personName writes a person as the catalogue does: first, middle, last. */
@@ -80,7 +81,8 @@ export const StatusChip: React.FC<{ status: string; labelKey: string }> = ({
 };
 
 /**
- * catalogBookPath opens one catalogue book: the list pinned to it, which is
- * how the site links a single book (the list endpoint's book_id pin).
+ * catalogBookPath is how uploads and moderation name the page of one
+ * catalogue book: the book's own page, the same address every card's title
+ * links to. Kept under the name its callers were written with.
  */
-export const catalogBookPath = (bookId: number): string => `/books/page/1?book_id=${bookId}`;
+export const catalogBookPath = bookPath;

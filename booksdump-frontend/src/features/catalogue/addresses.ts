@@ -1,8 +1,8 @@
 /**
- * The addresses of a search and of an author's books.
+ * The addresses of a search, of an author's books and of one book's own page.
  *
- * Both put the page in the query and leave it out on the first page, so the
- * address a reader shares is the short one. A query travels as a parameter,
+ * Both lists put the page in the query and leave it out on the first page, so
+ * the address a reader shares is the short one. A query travels as a parameter,
  * which is what lets a slash or a percent sign survive a reload: as a path
  * segment it passed through the router's own decoding first.
  */
@@ -13,17 +13,26 @@ export const SEARCH_PATH = '/search';
 
 const SEARCH_ROUTE = /^\/search\/?$/;
 const AUTHOR_ROUTE = /^\/author\/[^/]+\/?$/;
+const BOOK_ROUTE = /^\/books\/book\/[^/]+\/?$/;
 
 export const isSearchPath = (pathname: string): boolean => SEARCH_ROUTE.test(pathname);
 
 export const isAuthorPath = (pathname: string): boolean => AUTHOR_ROUTE.test(pathname);
 
+/** Whether this is the address of one book's own page, whatever its id says. */
+export const isBookPath = (pathname: string): boolean => BOOK_ROUTE.test(pathname);
+
+/** The address of one book's own page: where every link to a book goes. */
+export const bookPath = (bookId: number): string => `/books/book/${bookId}`;
+
 /**
  * Whether the books language narrows what this address shows. It filters every
  * list of books and the search for authors. The index of collections takes no
- * language, and neither does anything that is not a list.
+ * language, and neither does a book's own page — it shows its one book
+ * whatever language the reader reads — nor anything that is not a list.
  */
 export const booksLanguageApplies = (pathname: string): boolean =>
+    !isBookPath(pathname) &&
     /^\/(books\/|author\/|search\/?$|collections\/\d+\/page(\/|$))/.test(pathname);
 
 /** Whether a list at this address keeps its page in the query, not the path. */

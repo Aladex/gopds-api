@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation } from 'react-router';
+import { Navigate, useLocation } from 'react-router';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { Star } from 'lucide-react';
@@ -52,7 +52,9 @@ const BooksList: React.FC = () => {
     const { t } = useTranslation();
     const location = useLocation();
     const { choose } = useBookLanguage();
-    const { state, dispatch, loadBooks, page } = useBooksQuery();
+    const { state, dispatch, loadBooks, page, ownPage } = useBooksQuery();
+    // One book's own page, as the address says it: the card is the page.
+
     // The search chip needs to say which genre or series it is confined to,
     // and only the loaded page knows the name.
     useScopeName(state.books);
@@ -108,8 +110,23 @@ const BooksList: React.FC = () => {
 
     // With a language filter on, every book in the list is in it and saying so
     // on each card is noise. Reading the whole library is when it starts to
-    // matter which book is in which language.
-    const mixedLanguages = !user?.books_lang || user.books_lang === ALL_LANGUAGES;
+    // matter which book is in which language. A book's own page reads without
+    // the filter, so there it matters too.
+    const mixedLanguages = ownPage || !user?.books_lang || user.books_lang === ALL_LANGUAGES;
+
+    // The tab of a book's own page carries the book's title. Until the book is
+    // in hand the tab carries nobody's — not the title of the page the reader
+    // came from. With no book at all this page gives way to the 404, which
+    // names the tab itself.
+    const loaded = state.books[0];
+    useEffect(() => {
+        if (!ownPage) return;
+        if (state.loading) {
+            document.title = '';
+        } else if (loaded) {
+            document.title = loaded.title;
+        }
+    }, [ownPage, state.loading, loaded]);
 
     // Nothing found under a language is a different answer from nothing found:
     // the filter may be all that stands in the way, and it can be taken off here.
@@ -210,40 +227,46 @@ const BooksList: React.FC = () => {
         <div className="flex min-[601px]:min-h-[calc(100vh-200px)] flex-col">
             {state.loading ? (
                 <div className={CONTENT_COLUMN}>
-                    {Array.from({ length: SKELETON_COUNT }).map((_, index) => (
+                    {Array.from({ length: ownPage ? 1 : SKELETON_COUNT }).map((_, index) => (
                         <div key={index} className="py-1.5">
                             <SkeletonCard />
                         </div>
                     ))}
                 </div>
             ) : state.books.length === 0 ? (
-                <div className={cn(CONTENT_COLUMN, 'py-1.5')}>
-                    {fav && !favEnabled ? (
-                        <EmptyList
-                            icon={<Star aria-hidden="true" className="size-6" />}
-                            title={t('empty.favouritesTitle')}
-                            body={t('empty.favouritesBody')}
-                        />
-                    ) : filteredOut ? (
-                        <LanguageEmpty
-                            body={
-                                fav
-                                    ? t('empty.favourites', { language: languageName })
-                                    : t('empty.books', {
-                                          query: words,
-                                          language: languageName,
-                                      })
-                            }
-                            onShowAll={() => choose(ALL_LANGUAGES)}
-                            after={<NotFoundActions />}
-                        />
-                    ) : (
-                        <div className="rounded border border-border bg-card p-8 text-center">
-                            <p className="m-0 text-lg">{t('noBooksFound')}</p>
-                            <NotFoundActions />
-                        </div>
-                    )}
-                </div>
+                // One book was asked for and there is none to show: that is
+                // the site's 404 page, not an empty list to search on.
+                ownPage ? (
+                    <Navigate to="/404" replace />
+                ) : (
+                    <div className={cn(CONTENT_COLUMN, 'py-1.5')}>
+                        {fav && !favEnabled ? (
+                            <EmptyList
+                                icon={<Star aria-hidden="true" className="size-6" />}
+                                title={t('empty.favouritesTitle')}
+                                body={t('empty.favouritesBody')}
+                            />
+                        ) : filteredOut ? (
+                            <LanguageEmpty
+                                body={
+                                    fav
+                                        ? t('empty.favourites', { language: languageName })
+                                        : t('empty.books', {
+                                              query: words,
+                                              language: languageName,
+                                          })
+                                }
+                                onShowAll={() => choose(ALL_LANGUAGES)}
+                                after={<NotFoundActions />}
+                            />
+                        ) : (
+                            <div className="rounded border border-border bg-card p-8 text-center">
+                                <p className="m-0 text-lg">{t('noBooksFound')}</p>
+                                <NotFoundActions />
+                            </div>
+                        )}
+                    </div>
+                )
             ) : (
                 /*
                   One column element, holding the cards and the pager together.
@@ -278,17 +301,21 @@ const BooksList: React.FC = () => {
                                 telegramConnected={telegram.connected}
                                 isSendingToTelegram={telegram.isSending}
                                 onSendToTelegram={telegram.request}
+                                initiallyOpen={ownPage}
                             />
                         </div>
                     ))}
-                    <SearchTail page={page} totalPages={state.totalPages} />
-                    <div className="mt-auto pt-4">
-                        <BookPagination
-                            totalPages={state.totalPages}
-                            currentPage={page}
-                            baseUrl={location.pathname + location.search}
-                        />
-                    </div>
+                    {/* A book's own page is the card and nothing after it. */}
+                    {!ownPage && <SearchTail page={page} totalPages={state.totalPages} />}
+                    {!ownPage && (
+                        <div className="mt-auto pt-4">
+                            <BookPagination
+                                totalPages={state.totalPages}
+                                currentPage={page}
+                                baseUrl={location.pathname + location.search}
+                            />
+                        </div>
+                    )}
                 </div>
             )}
 

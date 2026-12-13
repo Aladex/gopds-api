@@ -3,6 +3,7 @@ import { Route } from 'react-router';
 import PrivateRoute from '@/app/PrivateRoute';
 import BooksList from '@/features/catalogue/BooksList';
 import TitleSetter from '@/app/TitleSetter';
+import BookPage from '@/app/routes/BookPage';
 import SearchPage from '@/app/routes/SearchPage';
 import OpdsInfo from '@/features/opds/OpdsInfo';
 import ListLayout from '@/app/ListLayout';
@@ -68,6 +69,12 @@ const privateRoutes = (
                 }
             />
             <Route path="/search" element={<SearchPage />} />
+            {/*
+              A book's own page. It names the tab itself — the book's title —
+              so it takes no TitleSetter; the frame and the list's column are
+              the lists' own, with the line above them quiet on this address.
+            */}
+            <Route path="/books/book/:id" element={<BookPage />} />
             <Route
                 path="/collections"
                 element={

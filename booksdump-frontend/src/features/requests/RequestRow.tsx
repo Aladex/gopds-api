@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { BookOpen, Check, Upload, Users } from 'lucide-react';
 
@@ -9,7 +10,7 @@ import { Field } from '@/shared/ui/field';
 import { Textarea } from '@/shared/ui/textarea';
 import { isApiError } from '@/api/errors';
 import { complain, getRequest, unvote, vote, type PublicRequest } from '@/api/requests';
-import BookPreviewDialog from '@/features/catalogue/BookPreviewDialog';
+import { bookPath } from '@/features/catalogue/addresses';
 import UploadSheet from '@/features/uploads/UploadSheet';
 import RowMenu, { type RowMenuItem } from '@/features/requests/RowMenu';
 import RequestStatusChip from '@/features/requests/RequestStatusChip';
@@ -176,7 +177,8 @@ const ComplaintSheet: React.FC<{
  * RequestRow is one request of the public list (mockups s11, s12): the title
  * and author as the reader wrote them, rendered as text, how many wait, and
  * what the reader can do. An appeared request says where its book came from
- * and opens it.
+ * and opens the book's own page — the card, with everything it offers —
+ * rather than the reader.
  */
 const RequestRow: React.FC<RequestRowProps> = ({
     request,
@@ -188,7 +190,6 @@ const RequestRow: React.FC<RequestRowProps> = ({
 }) => {
     const { t } = useTranslation();
     const [complaining, setComplaining] = useState(false);
-    const [reading, setReading] = useState(false);
     const Heading = headingLevel;
     const author = request.author.trim();
     const appeared = request.status === 'appeared';
@@ -240,9 +241,11 @@ const RequestRow: React.FC<RequestRowProps> = ({
                         })}
                     </span>
                     {request.book_id !== undefined && (
-                        <Button size="sm" className="self-start" onClick={() => setReading(true)}>
-                            <BookOpen aria-hidden="true" />
-                            {t('requests.read')}
+                        <Button size="sm" className="self-start" asChild>
+                            <Link to={bookPath(request.book_id)}>
+                                <BookOpen aria-hidden="true" />
+                                {t('requests.open')}
+                            </Link>
                         </Button>
                     )}
                 </>
@@ -265,13 +268,6 @@ const RequestRow: React.FC<RequestRowProps> = ({
             )}
 
             <ComplaintSheet request={request} open={complaining} onOpenChange={setComplaining} />
-            {appeared && (
-                <BookPreviewDialog
-                    open={reading}
-                    bookId={reading ? (request.book_id ?? null) : null}
-                    onClose={() => setReading(false)}
-                />
-            )}
         </li>
     );
 };

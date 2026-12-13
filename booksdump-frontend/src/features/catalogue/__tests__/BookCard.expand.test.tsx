@@ -237,6 +237,66 @@ describe('shutting the card', () => {
     });
 });
 
+/*
+ * A card can arrive open: the book's own page shows one card, with its
+ * details already laid out in full. Arriving open is not a transition —
+ * nothing moved — so no height is ever pinned, and from there the control
+ * works exactly as on any other card.
+ */
+describe('a card that starts open', () => {
+    const renderOpen = () => {
+        undo = fakeLayout({ annotationClipped: true });
+        renderCard({ isWide: true, book: clipped, initiallyOpen: true });
+    };
+
+    it('starts opened when initiallyOpen is set', () => {
+        renderOpen();
+
+        const block = screen.getByTestId('card-details');
+        expect(block).toBeVisible();
+        expect(block).toHaveAttribute('data-state', 'open');
+        // «Подробнее» reads as open: the other word, and the state said aloud.
+        expect(more()).toHaveAccessibleName('bookLess');
+        expect(more()).toHaveAttribute('aria-expanded', 'true');
+        expect(more()).toHaveAttribute('aria-controls', block.id);
+        // The clamps are off: the annotation is whole from the first paint.
+        expect(annotation().className).not.toMatch(/line-clamp/);
+        expect(block.style.maxHeight).toBe('');
+        expect(screen.getByTestId('book-card')).toHaveAttribute('data-state', 'open');
+    });
+
+    it('is shut when nothing asks for it to be open', () => {
+        undo = fakeLayout({ annotationClipped: true });
+        renderCard({ isWide: true, book: clipped });
+
+        expect(screen.getByTestId('card-details')).toHaveAttribute('data-state', 'collapsed');
+        expect(more()).toHaveAccessibleName('bookMore');
+    });
+
+    it('shuts like any other card, and opens again', async () => {
+        renderOpen();
+        const block = details();
+
+        await userEvent.click(more());
+        await act(async () => {});
+
+        // The control has already said «Подробнее»; the clamp returns once
+        // the motion is done.
+        expect(more()).toHaveAccessibleName('bookMore');
+        expect(annotation().className).not.toMatch(/line-clamp/);
+
+        endTransition(block);
+        expect(block).toHaveAttribute('data-state', 'collapsed');
+        expect(annotation().className).toMatch(/\bline-clamp-3\b/);
+
+        await userEvent.click(more());
+        await act(async () => {});
+        endTransition(block);
+        expect(block).toHaveAttribute('data-state', 'open');
+        expect(more()).toHaveAccessibleName('bookLess');
+    });
+});
+
 describe('offering «Подробнее»', () => {
     it('still comes from the measurements of the shut card', async () => {
         undo = fakeLayout({});

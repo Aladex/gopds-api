@@ -1,4 +1,4 @@
-import { ago } from '@/features/uploads/uploadText';
+import { ago, catalogBookPath } from '@/features/uploads/uploadText';
 
 describe('ago', () => {
     it('says «just now» for the last minute rather than counting seconds', () => {
@@ -11,5 +11,14 @@ describe('ago', () => {
             '2 часа назад',
         );
         expect(ago(new Date(Date.now() - 5 * 60 * 1000).toISOString(), 'en')).toBe('5 minutes ago');
+    });
+});
+
+describe('catalogBookPath', () => {
+    it('points at the book page', () => {
+        // Every place that sends a reader to one catalogue book — an
+        // approved upload, a moderation screen — sends them to its own page.
+        expect(catalogBookPath(42)).toBe('/books/book/42');
+        expect(catalogBookPath(828467)).toBe('/books/book/828467');
     });
 });

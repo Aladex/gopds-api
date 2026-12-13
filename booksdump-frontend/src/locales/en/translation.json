@@ -1513,7 +1513,7 @@
   "requests.complainFailed": "The report could not be sent.",
   "requests.close": "Close",
   "requests.cancel": "Cancel",
-  "requests.read": "Read",
+  "requests.open": "Open",
   "requests.appearedLine_one": "{{source}}, {{count}} waited",
   "requests.appearedLine_other": "{{source}}, {{count}} waited",
   "requests.source.bought": "Bought on request {{date}}",

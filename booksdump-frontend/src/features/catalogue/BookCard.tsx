@@ -23,6 +23,7 @@ import { useCardVariant } from '@/features/catalogue/variants/useCardVariant';
 
 import { useAuthor } from '@/context/AuthorContext';
 import { useSearchBar } from '@/context/SearchBarContext';
+import { bookPath } from '@/features/catalogue/addresses';
 
 /**
  * BookCard renders one row of the catalogue.
@@ -98,6 +99,12 @@ export interface BookCardProps {
     isSendingToTelegram?: (bookID: number) => boolean;
     /** Asks to send the book, or opens the Telegram tab when it cannot be sent. */
     onSendToTelegram?: (book: Book) => void;
+    /**
+     * Whether the card arrives with its details already open. A list shows its
+     * cards shut; the book's own page shows one card the way the feed shows it
+     * opened. Nothing else differs: from there the control works as on any card.
+     */
+    initiallyOpen?: boolean;
 }
 
 /**
@@ -367,11 +374,12 @@ const BookCard: React.FC<BookCardProps> = ({
     telegramConnected = false,
     isSendingToTelegram,
     onSendToTelegram,
+    initiallyOpen = false,
 }) => {
     const { t } = useTranslation();
     const { setSearchItem } = useSearchBar();
     const { setAuthorName } = useAuthor();
-    const [open, setOpen] = React.useState(false);
+    const [open, setOpen] = React.useState(initiallyOpen);
 
     /*
      * The file the card shows. A card with variants can be switched to any of
@@ -521,7 +529,21 @@ const BookCard: React.FC<BookCardProps> = ({
                     */}
                     <div className="flex items-start gap-1">
                         <h3 className="min-w-0 flex-1 text-[17px] leading-[1.3] font-semibold text-balance [overflow-wrap:anywhere] card:text-[19px] card:leading-[1.35]">
-                            {book.title}
+                            {/*
+                              The title is the way to the book's own page, in
+                              the feed and on that page alike. A link rather
+                              than a button that navigates, so it opens in a
+                              new tab, copies as an address, and leaves the
+                              road back to the browser. It takes the heading's
+                              own colour and no underline; Tailwind runs here
+                              without preflight, so both are said outright.
+                            */}
+                            <Link
+                                to={bookPath(book.id)}
+                                className="text-inherit no-underline hover:underline"
+                            >
+                                {book.title}
+                            </Link>
                         </h3>
                         {isSuperuser && (
                             <div className="-my-2 -mr-2 flex-none">
@@ -614,6 +636,7 @@ const BookCard: React.FC<BookCardProps> = ({
                         open={open}
                         measuredPeek
                         id={detailsID}
+                        data-testid="card-details"
                         data-clip="details"
                         className={cn(
                             'col-span-2 flex min-w-0 flex-col gap-2 card:col-start-2 card:block',

@@ -26,14 +26,17 @@ function setCsrfCookie(value: string | null) {
 
 let navigations: string[];
 
-function setLocation(pathname: string) {
+/** The browser's address, as the full-page way to login reads it. */
+function setLocation(pathname: string, search = '', hash = '') {
     navigations = [];
     Object.defineProperty(window, 'location', {
         configurable: true,
         value: {
             pathname,
+            search,
+            hash,
             get href() {
-                return `http://localhost${pathname}`;
+                return `http://localhost${pathname}${search}${hash}`;
             },
             set href(value: string) {
                 navigations.push(value);
@@ -153,7 +156,7 @@ describe('request', () => {
 
         // original + refresh, and no replay because the refresh failed
         expect(fetchSpy).toHaveBeenCalledTimes(2);
-        expect(navigations).toContain('/login');
+        expect(navigations).toEqual(['/login?next=%2Fbooks%2Fpage%2F1']);
     });
 
     it('does not refresh the auth endpoints themselves', async () => {
@@ -181,7 +184,26 @@ describe('request', () => {
 
         await expect(http.get('/books/list')).rejects.toBeInstanceOf(ApiError);
 
-        expect(navigations).toContain('/login');
+        // With the address the reader was on, as PrivateRoute sends it.
+        expect(navigations).toEqual(['/login?next=%2Fbooks%2Fpage%2F1']);
+    });
+
+    it('carries the whole address to the login screen, search and anchor', async () => {
+        setLocation('/search', '?q=a%20b&page=3', '#found');
+        fetchSpy.mockResolvedValue(new Response(null, { status: 401 }));
+
+        await expect(http.get('/books/list')).rejects.toBeInstanceOf(ApiError);
+
+        expect(navigations).toEqual([`/login?next=${encodeURIComponent('/search?q=a%20b&page=3#found')}`]);
+    });
+
+    it('is the plain login screen from the site’s root', async () => {
+        setLocation('/');
+        fetchSpy.mockResolvedValue(new Response(null, { status: 401 }));
+
+        await expect(http.get('/books/list')).rejects.toBeInstanceOf(ApiError);
+
+        expect(navigations).toEqual(['/login']);
     });
 
     it('rejects with the status and body on an error response', async () => {

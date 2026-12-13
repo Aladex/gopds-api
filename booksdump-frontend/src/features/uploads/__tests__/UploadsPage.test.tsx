@@ -407,7 +407,7 @@ describe('UploadsPage', () => {
             ).toBeInTheDocument();
             expect(within(sheet).getByRole('link', { name: 'Открыть её' })).toHaveAttribute(
                 'href',
-                '/books/page/1?book_id=42',
+                '/books/book/42',
             );
             expect(api.getUpload).not.toHaveBeenCalled();
         });

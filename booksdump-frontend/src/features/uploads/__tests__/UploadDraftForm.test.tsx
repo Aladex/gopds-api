@@ -60,7 +60,7 @@ describe('UploadDraftForm', () => {
             }),
         );
         const similar = screen.getByRole('link', { name: /Стихи разных лет, Николай Глазков/ });
-        expect(similar).toHaveAttribute('href', '/books/page/1?book_id=9');
+        expect(similar).toHaveAttribute('href', '/books/book/9');
         expect(send()).toBeDisabled();
 
         await userEvent.click(

@@ -13,6 +13,7 @@ import type { User } from '@/api/auth';
 import { notifyAuthIdentityChanged, setSessionExpiredHandler } from '@/api/http';
 import { resetRequestsAccess } from '@/features/requests/useRequestsAvailable';
 import { resetUploadsAccess } from '@/features/uploads/uploadsAccess';
+import { loginAddress } from '@/features/auth/nextAddress';
 import { isApiError } from '@/api/errors';
 import { useNavigate } from 'react-router';
 
@@ -114,7 +115,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
             setUser(null);
             if (!isAuthPage) {
-                navigate('/login');
+                // With the address the reader was on, so that the sign-in
+                // brings them back to it.
+                navigate(loginAddress(window.location));
             }
         }
         return false;
@@ -202,11 +205,18 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
     // The transport calls this when a 401 survives its refresh-and-replay:
     // a confirmed logout. Flip the app in-page so every listener — the
-    // WebSocket above all — stops at once instead of after a reload.
+    // WebSocket above all — stops at once instead of after a reload. The
+    // address goes along, as PrivateRoute sends it, so that the sign-in
+    // brings the reader back.
+    //
+    // It is read from the browser when it is needed, like the page check in
+    // refreshToken above: behind the application's router the two are the
+    // same address, and neither callback here has to change with every
+    // navigation to stay current.
     useEffect(() => {
         setSessionExpiredHandler(() => {
             setUser(null);
-            navigate('/login');
+            navigate(loginAddress(window.location));
         });
     }, [setUser, navigate]);
 

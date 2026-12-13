@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useAuthor } from '@/context/AuthorContext';
 import {
     isAuthorPath,
+    isBookPath,
     isSearchPath,
     pageFromQuery,
     pagesInQuery,
@@ -96,11 +97,27 @@ export function useBooksQuery() {
     const [searchParams] = useSearchParams();
     const prevLangRef = useRef(user?.books_lang);
     const [state, dispatch] = useReducer(booksListReducer, initialState);
+    // A book's own page (/books/book/<id>): the path names the one book shown.
+    const ownPage = isBookPath(location.pathname);
     // The page is a string to match the path it comes from on the other lists,
-    // and always set here: the first page of these addresses has no parameter.
-    const page = pagesInQuery(location.pathname) ? String(pageFromQuery(searchParams)) : pageInPath;
+    // and always set here: the first page of these addresses has no parameter,
+    // and a book's own page has no page at all — it is the first, and only, one.
+    const page = ownPage
+        ? '1'
+        : pagesInQuery(location.pathname)
+          ? String(pageFromQuery(searchParams))
+          : pageInPath;
 
     const getParams = useCallback(() => {
+        // The page is pinned to its book by the path. The pin names one book,
+        // so the reader's language filter is left off — it would only hide the
+        // book when the book is in another language — and nothing else narrows
+        // it: no scope, no words, and no author from where the reader came.
+        if (ownPage && id) {
+            const params: BooksQuery = { limit: 1, offset: 0, lang: '', book_id: id, cards: true };
+            return params;
+        }
+
         const limit = 10;
         const currentPage = parseInt(page || '1', 10);
         const offset = (currentPage - 1) * limit;
@@ -151,7 +168,7 @@ export function useBooksQuery() {
         params.cards = true;
 
         return params;
-    }, [id, location.pathname, page, searchParams, setAuthorId, user?.books_lang]);
+    }, [id, location.pathname, ownPage, page, searchParams, setAuthorId, user?.books_lang]);
 
     const loadBooks = useCallback(
         async (turned = false) => {
@@ -189,5 +206,15 @@ export function useBooksQuery() {
         loadBooks(turned);
     }, [loadBooks, turned]);
 
-    return { state, dispatch, loadBooks, page: parseInt(page as string, 10) };
+    return {
+        state,
+        dispatch,
+        loadBooks,
+        page: parseInt(page as string, 10),
+        // Whether this is one book's own page. Said here, with everything
+        // else about which books are on screen: the list draws the card
+        // alone, and there is no second switch to fall out of step with the
+        // address.
+        ownPage,
+    };
 }

@@ -1,4 +1,5 @@
 import { ApiError, messageFromBody } from '@/api/errors';
+import { loginAddress } from '@/features/auth/nextAddress';
 
 /**
  * The single JSON transport. Every resource client goes through request(); file
@@ -119,9 +120,11 @@ export async function refreshSession(): Promise<boolean> {
 // refresh-and-replay did not fix means the session is genuinely gone. The
 // AuthProvider replaces the default (a full-page navigation) with an in-page
 // logout, so a running app — and its WebSocket — reacts without a reload.
+// Either way the address goes along to the login screen, as PrivateRoute
+// sends it, so that the sign-in brings the reader back.
 let sessionExpired: () => void = () => {
     if (!onAuthRoute()) {
-        window.location.href = '/login';
+        window.location.href = loginAddress(window.location);
     }
 };
 

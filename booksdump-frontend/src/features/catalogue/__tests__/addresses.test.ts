@@ -1,5 +1,8 @@
 import {
     authorPath,
+    bookPath,
+    booksLanguageApplies,
+    isBookPath,
     legacyAuthorAddress,
     legacySearchAddress,
     pageFromQuery,
@@ -105,5 +108,37 @@ describe('legacyAuthorAddress', () => {
         expect(params.get('title')).toBe('х');
         expect(params.get('book_id')).toBe('5');
         expect(params.get('page')).toBe('3');
+    });
+});
+
+describe('a book’s own page', () => {
+    it('is told by its address, whatever its id says', () => {
+        for (const path of ['/books/book/42', '/books/book/abc', '/books/book/42/']) {
+            expect(isBookPath(path)).toBe(true);
+        }
+        for (const path of [
+            '/books/book',
+            '/books/book/42/reader',
+            '/books/page/1',
+            '/books/favorite/1',
+            '/author/42',
+        ]) {
+            expect(isBookPath(path)).toBe(false);
+        }
+    });
+
+    it('is written from the book’s id', () => {
+        expect(bookPath(42)).toBe('/books/book/42');
+        expect(bookPath(828467)).toBe('/books/book/828467');
+        // The address the site's mails already give a book.
+        expect(isBookPath(bookPath(828467))).toBe(true);
+    });
+
+    it('is not filtered by the books language', () => {
+        // The page shows its one book whatever language the reader reads, so
+        // the line above the lists and the phone's bar offer no switch there.
+        expect(booksLanguageApplies('/books/book/42')).toBe(false);
+        expect(booksLanguageApplies('/books/page/1')).toBe(true);
+        expect(booksLanguageApplies('/books/favorite/1')).toBe(true);
     });
 });
