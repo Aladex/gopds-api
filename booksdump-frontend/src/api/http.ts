@@ -141,13 +141,44 @@ export function setSessionExpiredHandler(handler: () => void): void {
 // request cannot log out a newer login and a session expires only once.
 let sessionGeneration = 0;
 
+// Transports outside request() that hold a long call open (the upload's
+// XHR) stop it when the identity changes rather than wait for its answer.
+const identityListeners = new Set<() => void>();
+
+function nextGeneration(): void {
+    sessionGeneration += 1;
+    identityListeners.forEach((listener) => listener());
+}
+
 /**
  * notifyAuthIdentityChanged is called by the auth boundary (AuthContext)
  * every time it installs or clears the current user. Anything still in
  * flight from the previous identity becomes obsolete at once.
  */
 export function notifyAuthIdentityChanged(): void {
-    sessionGeneration += 1;
+    nextGeneration();
+}
+
+/**
+ * authGeneration is the generation of the identity installed now, for a
+ * transport that cannot go through request(): it captures it at start and
+ * refreshes or replays only while isCurrentAuthGeneration still holds.
+ */
+export function authGeneration(): number {
+    return sessionGeneration;
+}
+
+/** isCurrentAuthGeneration is whether a captured generation is still the installed identity. */
+export function isCurrentAuthGeneration(generation: number): boolean {
+    return generation === sessionGeneration;
+}
+
+/** onAuthIdentityChanged calls the listener at every identity change; returns the unsubscribe. */
+export function onAuthIdentityChanged(listener: () => void): () => void {
+    identityListeners.add(listener);
+    return () => {
+        identityListeners.delete(listener);
+    };
 }
 
 // expireSession runs the confirmed-logout path if the request that failed
@@ -156,7 +187,7 @@ function expireSession(generationAtStart: number): void {
     if (generationAtStart !== sessionGeneration) {
         return;
     }
-    sessionGeneration += 1;
+    nextGeneration();
     sessionExpired();
 }
 

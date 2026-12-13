@@ -294,8 +294,9 @@ func TestDescriptionPublishInfo(t *testing.T) {
 			in.Meta.Publisher = "Издательство"
 			in.Meta.Identifiers = ids
 			d, _ := build(t, &in)
-			if want := published.Format("2006"); d.Date != want || d.PublishYear != want {
-				t.Errorf("date = %q, year = %q, want %s", d.Date, d.PublishYear, want)
+			// The file's own publication date is the edition's year, never the book's.
+			if want := published.Format("2006"); d.Date != "" || d.PublishYear != want {
+				t.Errorf("date = %q, year = %q, want no date and year %s", d.Date, d.PublishYear, want)
 			}
 			if d.ISBN != "9785170000000" {
 				t.Errorf("isbn = %q", d.ISBN)
@@ -335,8 +336,8 @@ func TestDescriptionPublicationDate(t *testing.T) {
 			in.Now = now
 			in.Meta.Dates = c.dates
 			d, rep := build(t, &in)
-			if d.Date != c.want || d.PublishYear != c.want {
-				t.Errorf("date = %q, year = %q, want %s", d.Date, d.PublishYear, c.want)
+			if d.Date != "" || d.PublishYear != c.want {
+				t.Errorf("date = %q, year = %q, want no date and year %s", d.Date, d.PublishYear, c.want)
 			}
 			if len(c.dates) == 1 && len(rep.Warnings) != 0 {
 				t.Errorf("warnings = %+v, want none", rep.Warnings)
@@ -479,4 +480,40 @@ func TestDescriptionWritesValidFB2(t *testing.T) {
 			assertAuthors(t, fb2, c.authors)
 		})
 	}
+}
+
+// TestDescriptionOriginalPublication gives the book its own year only from
+// a date the EPUB marks as the original publication; the file's publication
+// date stays the edition's year. Dates are computed from one anchor.
+func TestDescriptionOriginalPublication(t *testing.T) {
+	now := time.Now()
+	edition := now.AddDate(-5, 0, 0)
+	original := now.AddDate(-160, 0, 0)
+
+	in := descBase()
+	in.Now = now
+	in.Meta.Dates = []string{edition.Format(time.DateOnly)}
+	in.Meta.OriginalDates = []string{original.Format("2006")}
+	d, rep := build(t, &in)
+	if d.Date != original.Format("2006") || d.PublishYear != edition.Format("2006") {
+		t.Errorf("date = %q, year = %q, want date %s and year %s",
+			d.Date, d.PublishYear, original.Format("2006"), edition.Format("2006"))
+	}
+	if len(rep.Warnings) != 0 {
+		t.Errorf("warnings = %+v, want none", rep.Warnings)
+	}
+
+	t.Run("an original date that names no year", func(t *testing.T) {
+		in := descBase()
+		in.Now = now
+		garbage := "около " + original.Format("2006")
+		in.Meta.OriginalDates = []string{garbage}
+		d, rep := build(t, &in)
+		if d.Date != "" || d.PublishYear != "" {
+			t.Errorf("date = %q, year = %q, want none", d.Date, d.PublishYear)
+		}
+		if w := warnings(&rep, WarnDateDropped); len(w) != 1 || w[0].Detail != garbage {
+			t.Errorf("warnings = %+v, want one date_dropped carrying %q", rep.Warnings, garbage)
+		}
+	})
 }

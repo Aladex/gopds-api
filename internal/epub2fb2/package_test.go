@@ -750,11 +750,13 @@ func TestOpenPackageDuplicateItemref(t *testing.T) {
 
 func TestOpenPackageMeta(t *testing.T) {
 	published := time.Now().AddDate(-25, 0, 0).Format(time.DateOnly)
+	original := time.Now().AddDate(-160, 0, 0).Format("2006")
 	files := minimalEPUB2(t, "<p>x</p>")
 	opf := strings.Replace(string(files["OEBPS/content.opf"]), "</metadata>",
 		`<dc:description>&lt;p&gt;Аннотация&lt;/p&gt;</dc:description>
 <dc:subject>Фантастика</dc:subject><dc:subject>Science Fiction</dc:subject>
 <dc:date opf:event="publication">`+published+`</dc:date>
+<dc:date opf:event="original-publication">`+original+`</dc:date>
 <dc:publisher>Издательство</dc:publisher>
 <dc:identifier opf:scheme="ISBN">978-5-17-000000-0</dc:identifier>
 <dc:language>en</dc:language>
@@ -769,6 +771,9 @@ func TestOpenPackageMeta(t *testing.T) {
 	}
 	if want := []string{published}; !reflect.DeepEqual(m.Dates, want) {
 		t.Errorf("dates = %v", m.Dates)
+	}
+	if want := []string{original}; !reflect.DeepEqual(m.OriginalDates, want) {
+		t.Errorf("original dates = %v, want %v", m.OriginalDates, want)
 	}
 	if m.Publisher != "Издательство" {
 		t.Errorf("publisher = %q", m.Publisher)

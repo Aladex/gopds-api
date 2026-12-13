@@ -1,4 +1,5 @@
 import { uploadFile, listUploads, sendUpload, uploadFileURL } from '@/api/uploads';
+import { notifyAuthIdentityChanged } from '@/api/http';
 
 // The upload goes through XMLHttpRequest, the one browser transport that
 // reports how much of a body has been sent. The fake below records what the
@@ -154,6 +155,62 @@ describe('uploadFile', () => {
     });
 });
 
+// A file chosen while one reader is signed in must never be sent under
+// another: the upload belongs to the auth identity it started in, as every
+// request through http.ts does.
+describe('uploadFile across an auth identity change', () => {
+    const flush = async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+
+    // The reviewer's probe (phase 8 review, B2): the identity is replaced
+    // while the file is on its way, then the old request's 401 arrives.
+    it('does not send the file again after the identity was replaced before the answer', async () => {
+        fetchSpy.mockResolvedValue(new Response(null, { status: 200 }));
+        const pending = uploadFile(book(), () => undefined, new AbortController().signal);
+        const first = FakeXHR.last!;
+        notifyAuthIdentityChanged();
+        first.respond(401, { error: 'unauthorized' });
+        await flush();
+        FakeXHR.all[1]?.respond(202, { id: 'accepted-under-new-session', status: 'processing' });
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+        expect(FakeXHR.all).toHaveLength(1);
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('stops the file on its way up the moment the identity changes', async () => {
+        const pending = uploadFile(book(), () => undefined, new AbortController().signal);
+        notifyAuthIdentityChanged();
+        expect(FakeXHR.last!.aborted).toBe(true);
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    it('does not refresh for a 401 whose identity was replaced before the client read it', async () => {
+        fetchSpy.mockResolvedValue(new Response(null, { status: 200 }));
+        const pending = uploadFile(book(), () => undefined, new AbortController().signal);
+        FakeXHR.last!.respond(401, { error: 'unauthorized' });
+        // Replaced after the answer came in, before the upload reacted to it.
+        notifyAuthIdentityChanged();
+        await flush();
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(FakeXHR.all).toHaveLength(1);
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    it('does not send the file again when the identity changes during the refresh', async () => {
+        let refreshed!: (response: Response) => void;
+        fetchSpy.mockReturnValue(new Promise<Response>((resolve) => (refreshed = resolve)));
+        const pending = uploadFile(book(), () => undefined, new AbortController().signal);
+        FakeXHR.last!.respond(401, { error: 'unauthorized' });
+        await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+        notifyAuthIdentityChanged();
+        refreshed(new Response(null, { status: 200 }));
+        await flush();
+        expect(FakeXHR.all).toHaveLength(1);
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    });
+});
+
 describe('upload owner calls', () => {
     it('lists a page of uploads', async () => {
         fetchSpy.mockResolvedValue(
@@ -171,6 +228,7 @@ describe('upload owner calls', () => {
             series: '',
             series_number: 0,
             lang: 'ru',
+            work_year: String(new Date().getFullYear() - 90),
         };
         await sendUpload('u-1', meta, true);
         const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];

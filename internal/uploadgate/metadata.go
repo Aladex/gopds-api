@@ -1,6 +1,7 @@
 package uploadgate
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -59,7 +60,11 @@ func NormalizeMetadata(m Metadata, lim MetaLimits, genres map[string]bool) (Meta
 	}
 	m.Year = clean(m.Year)
 	if m.Year != "" && !fourDigits(m.Year) {
-		errs = append(errs, FieldError{Field: fieldYear, Reason: "not a four-digit year"})
+		errs = append(errs, FieldError{Field: fieldYear, Reason: reasonNotYear})
+	}
+	m.WorkYear = clean(m.WorkYear)
+	if m.WorkYear != "" && !fourDigits(m.WorkYear) {
+		errs = append(errs, FieldError{Field: fieldWorkYear, Reason: reasonNotYear})
 	}
 	m.Lang = strings.ToLower(clean(m.Lang))
 	if !iso6391[m.Lang] {
@@ -144,6 +149,31 @@ func normalizePeople(people []Person, field string, clean func(string) string, l
 		out[i] = p
 	}
 	return out
+}
+
+// reasonNotYear refuses a year that is not four digits.
+const reasonNotYear = "not a four-digit year"
+
+// dayFirstDate is a date written day first, 13.12.1866 or 13/12/1866.
+var dayFirstDate = regexp.MustCompile(`^\d{1,2}[./]\d{1,2}[./](\d{4})$`)
+
+// leadingYear is the year a free-form FB2 date names, as the book's own
+// year: four digits alone or before a hyphen (a W3CDTF date, or one with a
+// time after it), or the year of a date written day first; else none. A
+// date in words names no year the draft can rely on.
+func leadingYear(date string) string {
+	date = strings.TrimSpace(date)
+	if m := dayFirstDate.FindStringSubmatch(date); len(m) == 2 && fourDigits(m[1]) {
+		return m[1]
+	}
+	if len(date) < yearDigits {
+		return ""
+	}
+	year, rest := date[:yearDigits], date[yearDigits:]
+	if !fourDigits(year) || (rest != "" && rest[0] != '-') {
+		return ""
+	}
+	return year
 }
 
 func fourDigits(s string) bool {

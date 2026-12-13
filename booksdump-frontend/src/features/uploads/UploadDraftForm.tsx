@@ -15,10 +15,24 @@ import { catalogBookPath, personName } from '@/features/uploads/uploadText';
 
 /** The server's own field names, as a 422 lists them. */
 type FieldName =
-    'title' | 'authors' | 'series' | 'series_number' | 'lang' | 'other_edition' | string;
+    | 'title'
+    | 'authors'
+    | 'series'
+    | 'series_number'
+    | 'lang'
+    | 'work_year'
+    | 'other_edition'
+    | string;
 
 /** The fields this form draws; an error on any other is said above the actions. */
-const SHOWN: ReadonlySet<string> = new Set(['title', 'authors', 'series', 'series_number', 'lang']);
+const SHOWN: ReadonlySet<string> = new Set([
+    'title',
+    'authors',
+    'series',
+    'series_number',
+    'lang',
+    'work_year',
+]);
 
 /**
  * readPerson turns what a reader typed into a person. A name the reader did
@@ -77,6 +91,8 @@ const UploadDraftForm: React.FC<UploadDraftFormProps> = ({ upload, onSent, onCan
     const [series, setSeries] = useState(meta?.series ?? '');
     const [number, setNumber] = useState(meta?.series_number ? String(meta.series_number) : '');
     const [lang, setLang] = useState(meta?.lang ?? '');
+    // The book's own year; the edition's stays as the file has it.
+    const [workYear, setWorkYear] = useState(meta?.work_year ?? '');
     const [otherEdition, setOtherEdition] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [sending, setSending] = useState(false);
@@ -115,6 +131,7 @@ const UploadDraftForm: React.FC<UploadDraftFormProps> = ({ upload, onSent, onCan
                     series: series.trim(),
                     series_number: Number.isFinite(parsed) ? parsed : 0,
                     lang,
+                    work_year: workYear,
                 },
                 otherEdition,
             );
@@ -238,25 +255,47 @@ const UploadDraftForm: React.FC<UploadDraftFormProps> = ({ upload, onSent, onCan
                 </Field>
             </div>
 
-            <Field id={`${id}-lang`} label={t('uploads.form.lang')} error={errorOf('lang')}>
-                <Select value={lang} onValueChange={setLang}>
-                    <SelectTrigger
-                        id={`${id}-lang`}
-                        aria-label={t('uploads.form.lang')}
-                        aria-invalid={errors.lang ? true : undefined}
-                        className="w-full"
-                    >
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {offered.map((code) => (
-                            <SelectItem key={code} value={code}>
-                                {languageName(code)}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            </Field>
+            <div className="flex gap-2">
+                <Field
+                    id={`${id}-lang`}
+                    label={t('uploads.form.lang')}
+                    error={errorOf('lang')}
+                    className="min-w-0 flex-1"
+                >
+                    <Select value={lang} onValueChange={setLang}>
+                        <SelectTrigger
+                            id={`${id}-lang`}
+                            aria-label={t('uploads.form.lang')}
+                            aria-invalid={errors.lang ? true : undefined}
+                            className="w-full"
+                        >
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {offered.map((code) => (
+                                <SelectItem key={code} value={code}>
+                                    {languageName(code)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </Field>
+                <Field
+                    id={`${id}-work-year`}
+                    label={t('uploads.form.workYear')}
+                    error={errorOf('work_year')}
+                    className="w-32 flex-none"
+                >
+                    <Input
+                        id={`${id}-work-year`}
+                        value={workYear}
+                        inputMode="numeric"
+                        maxLength={4}
+                        aria-invalid={errors.work_year ? true : undefined}
+                        onChange={(event) => setWorkYear(event.target.value.replace(/\D/g, ''))}
+                    />
+                </Field>
+            </div>
 
             {hasSimilar && (
                 <div className="flex flex-col gap-2.5 rounded-md border border-border p-3">

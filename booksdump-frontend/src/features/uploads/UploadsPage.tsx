@@ -32,8 +32,9 @@ import {
 import BookPreviewDialog from '@/features/catalogue/BookPreviewDialog';
 import UploadSheet, { POLL_MS } from '@/features/uploads/UploadSheet';
 import {
-    loadUploadsAccess,
+    closeUploadsAccess,
     markUploadsSeen,
+    refreshUploadsAccess,
     useUploadsAccess,
 } from '@/features/uploads/uploadsAccess';
 import { StatusChip, authorsLine, catalogBookPath } from '@/features/uploads/uploadText';
@@ -268,7 +269,11 @@ const UploadsPage: React.FC = () => {
             },
             (error: unknown) => {
                 if (controller.signal.aborted) return;
-                setLoad(isApiError(error) && error.isNotFound ? 'closed' : 'error');
+                const closed = isApiError(error) && error.isNotFound;
+                setLoad(closed ? 'closed' : 'error');
+                // The feature's own no: the profile and the section row drop
+                // their links too, whatever they were told before.
+                if (closed && account) closeUploadsAccess(account);
             },
         );
         return () => controller.abort();
@@ -325,7 +330,7 @@ const UploadsPage: React.FC = () => {
     const reload = () => {
         setPage(1);
         setRefresh((n) => n + 1);
-        if (account) void loadUploadsAccess(account, Boolean(user?.is_moderator), true);
+        refreshUploadsAccess();
     };
 
     const replace = (next: OwnUpload) =>

@@ -119,6 +119,10 @@ const UploadSheet: React.FC<UploadSheetProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [processingId, open]);
 
+    // A file on its way up goes no further once the sheet is gone: leaving
+    // the page, a logout or another account signing in all take the sheet.
+    useEffect(() => () => sending.current?.abort(), []);
+
     const start = async (file: File) => {
         const controller = new AbortController();
         sending.current = controller;

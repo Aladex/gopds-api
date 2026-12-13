@@ -143,6 +143,7 @@ func (d *extractedDescription) set(path, value string) {
 		d.meta.Lang = value
 	case strings.HasSuffix(path, "/title-info/date"):
 		d.date = value
+		d.meta.WorkYear = leadingYear(value)
 	case strings.HasSuffix(path, "/document-info/id"):
 		d.documentID = value
 	case author != nil && strings.HasSuffix(path, "/first-name"):

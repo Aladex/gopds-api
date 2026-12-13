@@ -7,6 +7,7 @@ import i18n from '@/app/i18n';
 import UploadsPage from '@/features/uploads/UploadsPage';
 import * as uploadsApi from '@/api/uploads';
 import { ownUpload } from '@/features/uploads/__tests__/fixtures';
+import { ApiError } from '@/api/errors';
 
 vi.mock('@/api/uploads', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/uploads')>();
@@ -23,13 +24,15 @@ vi.mock('@/api/uploads', async (importOriginal) => {
 
 const access = vi.hoisted(() => ({
     markUploadsSeen: vi.fn(),
-    loadUploadsAccess: vi.fn(),
+    refreshUploadsAccess: vi.fn(),
+    closeUploadsAccess: vi.fn(),
     state: { account: 'irina_k', available: true as boolean | undefined, changed: false },
 }));
 vi.mock('@/features/uploads/uploadsAccess', () => ({
     useUploadsAccess: () => access.state,
     markUploadsSeen: access.markUploadsSeen,
-    loadUploadsAccess: access.loadUploadsAccess,
+    refreshUploadsAccess: access.refreshUploadsAccess,
+    closeUploadsAccess: access.closeUploadsAccess,
 }));
 // Requests closed: the page is the uploads' alone.
 vi.mock('@/features/requests/useRequestsAvailable', () => ({
@@ -274,6 +277,20 @@ describe('UploadsPage', () => {
         expect(await screen.findByText('not found')).toBeInTheDocument();
     });
 
+    it('closes the uploads everywhere once the list itself answers 404', async () => {
+        api.listUploads.mockRejectedValue(new ApiError('not_found', 404));
+        renderPage();
+        expect(await screen.findByText('not found')).toBeInTheDocument();
+        expect(access.closeUploadsAccess).toHaveBeenCalledWith('irina_k');
+    });
+
+    it('keeps the entry points through a list that failed for another reason', async () => {
+        api.listUploads.mockRejectedValue(new ApiError('boom', 500));
+        renderPage();
+        await act(async () => {});
+        expect(access.closeUploadsAccess).not.toHaveBeenCalled();
+    });
+
     describe('the upload sheet', () => {
         const file = () =>
             new File(['<FictionBook/>'], 'glazkov-stihi.fb2', { type: 'application/octet-stream' });
@@ -311,6 +328,22 @@ describe('UploadsPage', () => {
 
         beforeEach(() => {
             api.listUploads.mockResolvedValue({ uploads: [], has_more: false });
+        });
+
+        it('stops the file on its way up when the page goes away, as a logout takes it', async () => {
+            let signal: AbortSignal | undefined;
+            api.uploadFile.mockImplementation((_file, _progress, given) => {
+                signal = given;
+                return new Promise(() => undefined);
+            });
+            const user = userEvent.setup();
+            const page = renderPage();
+            await pickFile(user);
+            await vi.waitFor(() => expect(signal).toBeDefined());
+            expect(signal!.aborted).toBe(false);
+
+            page.unmount();
+            expect(signal!.aborted).toBe(true);
         });
 
         it('polls every 3 s while the file is parsed and stops at the draft', async () => {

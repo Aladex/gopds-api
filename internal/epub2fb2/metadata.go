@@ -93,9 +93,12 @@ func buildDescription(in descInput, rep *reportBuilder) (Description, error) {
 	}
 	d.Genres = codes
 
-	if year := publicationYear(m.Dates, rep); year != "" {
-		d.Date, d.PublishYear = year, year
-	}
+	// A date of this file's publication is its edition's year, which FB2
+	// keeps in publish-info; the book's own date (title-info) comes only from
+	// a date the EPUB marks as the original publication, and is otherwise
+	// left for whoever knows it.
+	d.PublishYear = publicationYear(m.Dates, rep)
+	d.Date = publicationYear(m.OriginalDates, rep)
 	d.Sequence = sequence(m.Series, m.SeriesIndex, rep)
 	return d, nil
 }

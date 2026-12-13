@@ -93,10 +93,67 @@ describe('UploadDraftForm', () => {
                 series: 'Библиотека поэта',
                 series_number: 3,
                 lang: 'ru',
+                work_year: '',
             },
             false,
         );
         expect(onSent).toHaveBeenCalledWith(sent);
+    });
+
+    // The book's own year, not the edition's: a converted EPUB has none, and
+    // the uploader fills it in; the file's edition year is not the form's.
+    it('asks for the year the book was written, apart from the edition', async () => {
+        const written = String(new Date().getFullYear() - 160);
+        const edition = String(new Date().getFullYear() - 5);
+        api.sendUpload.mockResolvedValue(ownUpload({ status: 'pending' }));
+        renderForm(
+            ownUpload({
+                meta: { title: 'Записки', authors: [], lang: 'ru', year: edition },
+            }),
+        );
+
+        const year = screen.getByLabelText('Год написания');
+        expect(year).toHaveValue('');
+        expect(screen.queryByDisplayValue(edition)).toBeNull();
+        await userEvent.type(year, `${written}г.`);
+        expect(year).toHaveValue(written);
+        await userEvent.click(send());
+
+        expect(api.sendUpload).toHaveBeenCalledWith(
+            '0b7d2c1e-0000-4000-8000-00000000000a',
+            expect.objectContaining({ work_year: written }),
+            false,
+        );
+    });
+
+    it('keeps the book year the file gave, or clears it', async () => {
+        const written = String(new Date().getFullYear() - 90);
+        api.sendUpload.mockResolvedValue(ownUpload({ status: 'pending' }));
+        renderForm(
+            ownUpload({
+                meta: { title: 'Записки', authors: [], lang: 'ru', work_year: written },
+            }),
+        );
+        expect(screen.getByLabelText('Год написания')).toHaveValue(written);
+        await userEvent.clear(screen.getByLabelText('Год написания'));
+        await userEvent.click(send());
+        expect(api.sendUpload).toHaveBeenCalledWith(
+            '0b7d2c1e-0000-4000-8000-00000000000a',
+            expect.objectContaining({ work_year: '' }),
+            false,
+        );
+    });
+
+    it('says a refused book year at its field', async () => {
+        api.sendUpload.mockRejectedValue(
+            new ApiError('invalid', 422, {
+                body: { error: 'invalid', fields: { work_year: 'not a four-digit year' } },
+            }),
+        );
+        renderForm();
+        await userEvent.click(send());
+        expect(screen.getByLabelText('Год написания')).toHaveAttribute('aria-invalid', 'true');
+        expect(await screen.findByText('Год — четыре цифры')).toBeInTheDocument();
     });
 
     it('shows the field errors of a 422 at their fields', async () => {

@@ -6,6 +6,7 @@ const (
 
 	fieldDate         = "date"
 	fieldYear         = "year"
+	fieldWorkYear     = "work_year"
 	fieldAuthors      = "authors"
 	fieldTranslators  = "translators"
 	fieldGenres       = "genres"

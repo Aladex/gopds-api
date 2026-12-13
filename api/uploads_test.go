@@ -532,20 +532,25 @@ func TestSendValidatesTheForm(t *testing.T) {
 	e := newUploadsEnv(t)
 	owner := e.user("owner", false)
 	up := e.seed(owner, models.UploadDraft)
-	_, err := e.db.Exec(`UPDATE book_upload SET extracted_meta = extracted_meta || '{"annotation": "Аннотация"}'::jsonb,
+	edition := time.Now().AddDate(-5, 0, 0).Format("2006")
+	work := time.Now().AddDate(-90, 0, 0).Format("2006")
+	_, err := e.db.Exec(`UPDATE book_upload SET extracted_meta = extracted_meta ||
+		jsonb_build_object('annotation', 'Аннотация', 'year', ?::text),
 		similar_books = '[{"book_id": 7, "title": "Мастер и Маргарита", "authors": "Булгаков", "lang": "ru"}]'
-		WHERE id = ?`, up.ID)
+		WHERE id = ?`, edition, up.ID)
 	require.NoError(t, err)
 	path := "/api/uploads/" + up.PublicID.String() + "/send"
 
 	long := strings.Repeat("я", 5000)
 	bad := e.do(http.MethodPost, path, actor{id: owner}, map[string]any{"meta": map[string]any{"title": long,
-		"lang": "zz", "authors": []map[string]string{{"last": "Булгаков"}}}, "other_edition": true}, nil)
+		"lang": "zz", "authors": []map[string]string{{"last": "Булгаков"}}, "work_year": "около " + work},
+		"other_edition": true}, nil)
 	require.Equal(t, http.StatusUnprocessableEntity, bad.status, string(bad.body))
 	fields, ok := bad.json(t)["fields"].(map[string]any)
 	require.True(t, ok, string(bad.body))
 	assert.Contains(t, fields, "title")
 	assert.Contains(t, fields, "lang")
+	assert.Contains(t, fields, "work_year")
 
 	empty := e.do(http.MethodPost, path, actor{id: owner}, map[string]any{"meta": map[string]any{"title": "  ",
 		"lang": "ru"}, "other_edition": true}, nil)
@@ -559,6 +564,7 @@ func TestSendValidatesTheForm(t *testing.T) {
 
 	ok2 := e.do(http.MethodPost, path, actor{id: owner}, map[string]any{"meta": map[string]any{
 		"title": "  Мастер  и  Маргарита ", "lang": "ru", "series": "Собрание", "series_number": 3,
+		"work_year": work, "year": work,
 		"authors": []map[string]string{{"first": "Михаил", "last": "Булгаков"}}}, "other_edition": true}, nil)
 	require.Equal(t, http.StatusOK, ok2.status, string(ok2.body))
 	fresh := e.reload(up)
@@ -569,6 +575,8 @@ func TestSendValidatesTheForm(t *testing.T) {
 	assert.Equal(t, 3, fresh.EditedMeta.SeriesNumber)
 	assert.Equal(t, []string{"sf"}, fresh.EditedMeta.Genres, "the file's genres stay")
 	assert.Equal(t, "Аннотация", fresh.EditedMeta.Annotation, "the file's annotation stays")
+	assert.Equal(t, work, fresh.EditedMeta.WorkYear, "the book's own year is the uploader's")
+	assert.Equal(t, edition, fresh.EditedMeta.Year, "the edition's year stays the file's")
 	assert.True(t, fresh.OtherEdition)
 	assert.Equal(t, "sending", ok2.json(t)["status"])
 

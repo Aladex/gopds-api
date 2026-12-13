@@ -31,7 +31,7 @@ import {
     formatSize,
     personName,
 } from '@/features/uploads/uploadText';
-import { loadUploadsAccess } from '@/features/uploads/uploadsAccess';
+import { refreshUploadsAccess } from '@/features/uploads/uploadsAccess';
 import { POLL_MS } from '@/features/uploads/UploadSheet';
 
 /** The server's cap on a reason, mirrored so the field stops where it would refuse. */
@@ -61,6 +61,7 @@ const META_ROWS: MetaRow[] = [
         key: 'genres',
         value: (m, genres) => (m.genres ?? []).map((code) => genres[code] ?? code).join(', '),
     },
+    { key: 'work_year', value: (m) => m.work_year ?? '' },
     { key: 'year', value: (m) => m.year ?? '' },
     { key: 'publisher', value: (m) => m.publisher ?? '' },
     { key: 'isbn', value: (m) => m.isbn ?? '' },
@@ -269,7 +270,7 @@ const ModerationDetail: React.FC = () => {
             setUpload(answer);
             setReason('');
             // The queue's count in the tabs, the section row and the profile.
-            if (user?.username) void loadUploadsAccess(user.username, true, true);
+            refreshUploadsAccess();
             toast.success(
                 t(
                     decision === 'approve'

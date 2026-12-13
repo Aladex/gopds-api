@@ -108,6 +108,7 @@ func canonicalize(ctx context.Context, fb2 []byte, edits *Metadata, opt Options)
 	if err != nil {
 		return nil, err
 	}
+	fileWorkYear := meta.WorkYear
 	if edits != nil {
 		normalized, fieldErrs := NormalizeMetadata(*edits, lim.Meta, opt.Genres)
 		if len(fieldErrs) > 0 {
@@ -122,6 +123,12 @@ func canonicalize(ctx context.Context, fb2 []byte, edits *Metadata, opt Options)
 		meta = validated
 	}
 	date := truncateExtractedBytes(fieldDate, cleanMetadataString(extracted.date), lim.Meta.MaxIDBytes, &dropped)
+	// The book's own year is the uploader's to keep, fill or clear: the
+	// file's date stays as written while the year it starts with does,
+	// and a changed year replaces it. The edition's year stays the file's.
+	if meta.WorkYear != fileWorkYear {
+		date = meta.WorkYear
+	}
 	mapper := newBookMapper(doc, lim, opt.Genres)
 	book := mapper.book()
 	book.Description = epub2fb2.Description{

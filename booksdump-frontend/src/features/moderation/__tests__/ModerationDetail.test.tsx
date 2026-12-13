@@ -28,8 +28,10 @@ vi.mock('@/features/catalogue/BookPreviewDialog', () => ({
     },
 }));
 
+import * as uploadsAccess from '@/features/uploads/uploadsAccess';
+
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
-vi.mock('@/features/uploads/uploadsAccess', () => ({ loadUploadsAccess: vi.fn() }));
+vi.mock('@/features/uploads/uploadsAccess', () => ({ refreshUploadsAccess: vi.fn() }));
 
 const api = vi.mocked(moderationApi);
 const ID = '6f1c2b1e-0000-4000-8000-000000000001';
@@ -79,6 +81,8 @@ describe('ModerationDetail', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Одобрить' }));
         expect(api.decideUpload).toHaveBeenCalledWith(ID, 'approve');
         expect(await screen.findByText('Публикуется')).toBeInTheDocument();
+        // The queue's count everywhere, for the identity the store holds.
+        expect(vi.mocked(uploadsAccess.refreshUploadsAccess)).toHaveBeenCalledTimes(1);
         expect(screen.queryByRole('button', { name: 'Одобрить' })).toBeNull();
     });
 
@@ -383,5 +387,29 @@ describe('ModerationDetail and book requests', () => {
         renderDetail();
         await screen.findByRole('button', { name: 'Отклонить' });
         expect(screen.queryByText(/заявк/i)).toBeNull();
+    });
+
+    it('names the book year and the edition year apart', async () => {
+        const written = String(new Date().getFullYear() - 160);
+        const edition = String(new Date().getFullYear() - 5);
+        api.getModerationUpload.mockResolvedValue(
+            moderationUpload({
+                extracted_meta: null,
+                edited_meta: null,
+                final_meta: null,
+                meta: {
+                    title: 'Записки',
+                    authors: [],
+                    lang: 'ru',
+                    work_year: written,
+                    year: edition,
+                },
+            } as never),
+        );
+        renderDetail();
+        const written_ = await screen.findByRole('rowheader', { name: 'Год написания' });
+        expect(written_.closest('tr')).toHaveTextContent(written);
+        const edition_ = screen.getByRole('rowheader', { name: 'Год издания' });
+        expect(edition_.closest('tr')).toHaveTextContent(edition);
     });
 });

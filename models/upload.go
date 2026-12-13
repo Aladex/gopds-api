@@ -196,6 +196,7 @@ type UploadMetadata struct {
 	Annotation   string         `json:"annotation,omitempty"`
 	Publisher    string         `json:"publisher,omitempty"`
 	Year         string         `json:"year,omitempty"`
+	WorkYear     string         `json:"work_year,omitempty"`
 	ISBN         string         `json:"isbn,omitempty"`
 }
 

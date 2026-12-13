@@ -1,4 +1,11 @@
-import { http, csrfToken, refreshSession } from '@/api/http';
+import {
+    http,
+    authGeneration,
+    csrfToken,
+    isCurrentAuthGeneration,
+    onAuthIdentityChanged,
+    refreshSession,
+} from '@/api/http';
 
 /**
  * The uploader's side of user uploads: sending a file, the list of one's own
@@ -37,7 +44,10 @@ export interface UploadMeta {
     genres?: string[];
     annotation?: string;
     publisher?: string;
+    /** The edition's year (FB2 publish-info), as the file has it. */
     year?: string;
+    /** The book's own year (FB2 title-info): when it was written or first published. */
+    work_year?: string;
     isbn?: string;
 }
 
@@ -78,6 +88,7 @@ export interface UploadEdit {
     series: string;
     series_number: number;
     lang: string;
+    work_year: string;
 }
 
 /** What the site answered to a file. */
@@ -189,14 +200,34 @@ export async function uploadFile(
     onProgress: (sent: number, total: number) => void,
     signal: AbortSignal,
 ): Promise<IntakeResult> {
-    let answer = await sendOnce(file, onProgress, signal);
-    if (answer.status === 401 && (await refreshSession())) {
-        answer = await sendOnce(file, onProgress, signal);
+    // The file belongs to the identity signed in when it was chosen, which
+    // is when the sheet starts it. A change of identity stops the request on
+    // its way up, and a 401 is refreshed and the file sent again only while
+    // that identity is still the installed one, checked before the refresh
+    // and again before the replay, as request() does for every other call.
+    const generation = authGeneration();
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    const unsubscribe = onAuthIdentityChanged(stop);
+    try {
+        let answer = await sendOnce(file, onProgress, controller.signal);
+        if (answer.status === 401) {
+            if (!isCurrentAuthGeneration(generation)) throw abortError();
+            if (await refreshSession()) {
+                if (!isCurrentAuthGeneration(generation)) throw abortError();
+                answer = await sendOnce(file, onProgress, controller.signal);
+            }
+        }
+        if (answer.status === 0) {
+            return { result: 'refused', errorClass: 'network' };
+        }
+        return intakeAnswer(answer.status, answer.text);
+    } finally {
+        unsubscribe();
+        signal.removeEventListener('abort', stop);
     }
-    if (answer.status === 0) {
-        return { result: 'refused', errorClass: 'network' };
-    }
-    return intakeAnswer(answer.status, answer.text);
 }
 
 /** listUploads is a page of the reader's own uploads, newest first. */

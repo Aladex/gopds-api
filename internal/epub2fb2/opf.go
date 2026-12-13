@@ -11,8 +11,13 @@ import (
 	"gopds-api/internal/parser"
 )
 
+// eventOriginalPublication is the dc:date event that names the work's
+// first publication rather than this file's.
+const eventOriginalPublication = "original-publication"
+
 // opfMeta is the package metadata as the OPF states it, before any mapping
-// to FB2.
+// to FB2. Dates are this file's publication dates; OriginalDates are the
+// work's, when the OPF marks one as its original publication.
 type opfMeta struct {
 	Titles                 []string
 	Creators, Contributors []opfCreator
@@ -20,6 +25,7 @@ type opfMeta struct {
 	Description            string
 	Subjects               []string
 	Dates                  []string
+	OriginalDates          []string
 	Publisher              string
 	Identifiers            []opfIdentifier
 	Series, SeriesIndex    string
@@ -304,13 +310,19 @@ func (mr *metaReader) record(r opfRecord) {
 	}
 }
 
-// publication reads the publication date, publisher and identifiers. A
-// date marking a later modification or conversion of the file is skipped.
+// publication reads the publication dates, publisher and identifiers. A
+// date marking a later modification or conversion of the file is skipped;
+// one marked as the original publication is the work's, kept apart from
+// the dates of this file's own publication.
 func (mr *metaReader) publication(r opfRecord, text string) {
 	m := &mr.doc.Meta
 	switch r.Name {
 	case elDate:
-		if event := strings.ToLower(r.Attrs["event"]); event != "modification" && event != "conversion" {
+		switch strings.ToLower(strings.TrimSpace(r.Attrs["event"])) {
+		case "modification", "conversion":
+		case eventOriginalPublication:
+			m.OriginalDates = append(m.OriginalDates, text)
+		default:
 			m.Dates = append(m.Dates, text)
 		}
 	case elPublisher:

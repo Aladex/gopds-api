@@ -189,13 +189,16 @@ func (h *UploadsAPI) detail(c *gin.Context) {
 }
 
 // uploadEditForm is what the draft form edits: the rest of the metadata
-// stays as the file has it.
+// stays as the file has it. WorkYear is the book's own year (FB2
+// title-info), which a converted EPUB usually lacks; the edition's year
+// (publish-info) is the file's and not in the form.
 type uploadEditForm struct {
 	Title        string                `json:"title"`
 	Authors      []models.UploadPerson `json:"authors"`
 	Series       string                `json:"series"`
 	SeriesNumber int                   `json:"series_number"`
 	Lang         string                `json:"lang"`
+	WorkYear     string                `json:"work_year"`
 }
 
 // uploadSendRequest is the body of a send.
@@ -266,7 +269,7 @@ func editedMeta(base *models.UploadMetadata, form *uploadEditForm,
 	genres map[string]bool) (meta models.UploadMetadata, fields map[string]string) {
 	merged := *base
 	merged.Title, merged.Authors, merged.Series = form.Title, form.Authors, form.Series
-	merged.SeriesNumber, merged.Lang = form.SeriesNumber, form.Lang
+	merged.SeriesNumber, merged.Lang, merged.WorkYear = form.SeriesNumber, form.Lang, form.WorkYear
 	meta, errs := uploadgate.NormalizeMetadata(merged, uploadgate.DefaultLimits().Meta, genres)
 	fields = map[string]string{}
 	for _, e := range errs {
