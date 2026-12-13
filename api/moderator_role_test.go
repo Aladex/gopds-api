@@ -77,8 +77,6 @@ func TestRefreshDropsAClearedModeratorFlag(t *testing.T) {
 		return claims, next
 	}
 
-	// One refresh only: two pairs issued for a user in the same second are
-	// identical, so a second rotation would meet its own blacklisted token.
 	access, refreshToken, err := utils.CreateTokenPair(user)
 	require.NoError(t, err)
 	claims, err := utils.AccessClaims(access)
@@ -87,6 +85,12 @@ func TestRefreshDropsAClearedModeratorFlag(t *testing.T) {
 
 	_, err = db.Exec(`UPDATE auth_user SET is_moderator = false WHERE id = ?`, id)
 	require.NoError(t, err)
-	claims, _ = refreshOnce(refreshToken)
+	claims, next := refreshOnce(refreshToken)
 	require.False(t, claims.IsModerator, "a refresh after the flag was cleared")
+
+	// The next refresh reads the flag again, however soon it comes.
+	_, err = db.Exec(`UPDATE auth_user SET is_moderator = true WHERE id = ?`, id)
+	require.NoError(t, err)
+	claims, _ = refreshOnce(next)
+	require.True(t, claims.IsModerator, "a refresh after the flag was set again")
 }

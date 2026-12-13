@@ -16,6 +16,7 @@ import (
 	"gopds-api/models"
 
 	"github.com/golang-jwt/jwt/v4"
+	"github.com/google/uuid"
 	"github.com/spf13/viper"
 	"golang.org/x/crypto/pbkdf2"
 )
@@ -92,9 +93,33 @@ func CheckPbkdf2(password, encoded string, keyLen int, h func() hash.Hash) (bool
 	return bytes.Equal(k, dk), nil
 }
 
+// The lifetimes of the two tokens of a pair.
+const (
+	accessTokenLifetime  = 15 * time.Minute
+	refreshTokenLifetime = 7 * 24 * time.Hour
+)
+
+// tokenNow is the clock tokens are issued by.
+var tokenNow = time.Now
+
+// SetTokenClock makes now the clock new tokens are issued by and returns the
+// function that puts the previous one back. Tests use it to issue tokens
+// within one second without sleeping.
+func SetTokenClock(now func() time.Time) (restore func()) {
+	previous := tokenNow
+	tokenNow = now
+	return func() { tokenNow = previous }
+}
+
 // CreateTokenPair creates both access and refresh tokens for the user.
 // Access tokens are signed with sessions.key, refresh tokens with sessions.refresh.
+//
+// Each token carries an ID (jti) of its own. Without it two pairs issued to
+// one user within one second were byte for byte the same: a refresh rotated
+// to the very token it had just revoked, and two logins shared one session
+// key. Tokens issued before the ID existed carry none, and still verify.
 func CreateTokenPair(user models.User) (string, string, error) {
+	now := tokenNow()
 	// Create access token (15 minutes)
 	accessToken := Token{
 		UserID:      user.Login,
@@ -103,9 +128,10 @@ func CreateTokenPair(user models.User) (string, string, error) {
 		IsModerator: user.IsModerator || user.IsSuperUser,
 		TokenType:   "access",
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			Issuer:    "gopds-api",
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute)),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(accessTokenLifetime)),
 		},
 	}
 
@@ -117,9 +143,10 @@ func CreateTokenPair(user models.User) (string, string, error) {
 		IsModerator: user.IsModerator || user.IsSuperUser,
 		TokenType:   "refresh",
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			Issuer:    "gopds-api",
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(refreshTokenLifetime)),
 		},
 	}
 
