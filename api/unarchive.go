@@ -87,6 +87,8 @@ func GetBookFile(c *gin.Context) {
 	switch format {
 	case "epub":
 		rc, err = bp.Epub()
+	case "mobi":
+		rc, err = bp.Mobi()
 	case "fb2":
 		rc, err = bp.FB2()
 	case "zip":
@@ -170,7 +172,7 @@ func HeadBookFile(c *gin.Context) {
 		return
 	}
 
-	book, err := database.GetBook(bookID)
+	book, err := bookByID(bookID)
 	if err != nil {
 		httputil.NewError(c, http.StatusNotFound, err)
 		return
@@ -183,7 +185,7 @@ func HeadBookFile(c *gin.Context) {
 
 	// Validate supported formats (same as GetBookFile)
 	switch format {
-	case "epub", "fb2", "zip":
+	case "epub", "mobi", "fb2", "zip":
 	default:
 		httputil.NewError(c, http.StatusBadRequest, errors.New("unsupported format"))
 		return
