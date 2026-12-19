@@ -205,6 +205,28 @@ func TestNotesInlineAnchorTwoParagraphs(t *testing.T) {
 	r.assertFlow(t, notesPath, "h1:Примечания", "h2:Не примечание", "p:Текст.")
 }
 
+// TestNotesInlineAnchorBeforeOtherElements: an anchor that opens a note is
+// still the start of that note when more elements follow it in the
+// paragraph: the link back after it, then formatting. Each note ends at the
+// next anchor instead of the first note taking the whole list.
+func TestNotesInlineAnchorBeforeOtherElements(t *testing.T) {
+	ref := func(n string) string {
+		return `<sup><a id="r` + n + `"/><a href="notes.xhtml#n` + n + `">` + n + `</a></sup>`
+	}
+	entry := func(n, text string) string {
+		return `<p><a id="n` + n + `"/><a href="ch1.xhtml#r` + n + `">` + n + `.</a> ` + text + `</p>`
+	}
+	r := readNotes(t,
+		srcDoc{ch1Path, `<p>Раз` + ref("1") + `, два` + ref("2") + `, три` + ref("3") + `.</p>`},
+		srcDoc{notesPath, `<h2><a id="page_406"></a>Notes</h2>` + entry("1", `Автор, <i>Книга</i>, с. 1.`) +
+			`<p>Ещё абзац <i>первой</i>.</p>` + entry("2", `Вторая, <i>Труд</i>.`) + entry("3", `Третья.`)})
+	r.assertFlow(t, ch1Path, "p:Раз<sup><note #note-1>1</note></sup>, два<sup><note #note-2>2</note></sup>, три<sup><note #note-3>3</note></sup>.")
+	r.assertNotes(t,
+		"section(1){p:1. Автор, <i>Книга</i>, с. 1.;p:Ещё абзац <i>первой</i>.}",
+		"section(2){p:2. Вторая, <i>Труд</i>.}",
+		"section(3){p:3. Третья.}")
+}
+
 func TestNotesSupHeuristic(t *testing.T) {
 	r := readNotes(t,
 		srcDoc{ch1Path, `<p>Текст<sup><a href="notes.xhtml#x">[3]</a></sup>, ` +

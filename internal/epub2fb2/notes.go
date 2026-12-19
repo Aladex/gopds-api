@@ -600,7 +600,9 @@ func holdsTarget(n *html.Node, targets map[*html.Node][]string) bool {
 	}
 	found := false
 	walkVisible(n, func(c *html.Node) bool {
-		_, found = targets[c]
+		if _, ok := targets[c]; ok {
+			found = true
+		}
 		return !found
 	})
 	return found
