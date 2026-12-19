@@ -18,7 +18,7 @@ import {
 
 /**
  * The reading room behind the screens a reader meets before signing in: a
- * recording of it, playing on a loop.
+ * recording of it, playing once and holding its last frame.
  *
  * It used to be the scene itself, live in WebGL. On a fast machine that was
  * the nicer thing; on a phone it fought the form for the main thread and, on
@@ -221,7 +221,6 @@ const RoomVideo: React.FC<RoomVideoProps> = ({ onGolden, torn = false }) => {
                         poster={sources.poster}
                         autoPlay
                         muted
-                        loop
                         playsInline
                         preload="auto"
                         className="absolute inset-0 h-full w-full object-cover"

@@ -6,7 +6,7 @@ import { markersFor } from '@/features/auth/room/variants';
 
 /*
  * The reading room is a recorded video now (see tools/auth-room): one element
- * that plays on a loop behind every public screen. What is checked here is
+ * that plays once behind every public screen. What is checked here is
  * which recording it plays, when it plays nothing but its poster, the
  * parallax, and that the Easter eggs land on the things they belong to.
  */
@@ -83,13 +83,13 @@ afterEach(() => {
 const video = (c: HTMLElement) => c.querySelector('video') as HTMLVideoElement;
 
 describe('RoomVideo: the recording it plays', () => {
-    it('plays the desktop room, muted, looped and inline, with its poster until it starts', () => {
+    it('plays the desktop room once, muted and inline, with its poster until it starts', () => {
         const { container } = render(<RoomVideo onGolden={vi.fn()} />);
         const v = video(container);
 
         expect(v).not.toBeNull();
         expect(v.muted).toBe(true);
-        expect(v.loop).toBe(true);
+        expect(v.loop).toBe(false);
         expect(v.autoplay).toBe(true);
         expect(v.hasAttribute('playsinline')).toBe(true);
         expect(v.preload).toBe('auto');
@@ -166,6 +166,8 @@ describe('RoomVideo: the recording it plays', () => {
         expect(video(container)).toBe(first);
         expect(first.getAttribute('src')).toBe('/auth-room/desktop-torn.mp4');
         expect(first.getAttribute('poster')).toBe('/auth-room/desktop-torn.webp');
+        expect(first.loop).toBe(false);
+        expect(vi.mocked(HTMLMediaElement.prototype.play).mock.contexts).toContain(first);
     });
 
     it('holds the last frame over the swap until the new recording plays: no flash', () => {

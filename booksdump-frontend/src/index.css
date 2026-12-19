@@ -308,6 +308,48 @@
     --focus-destructive: rgba(232, 160, 138, 0.6);
 }
 
+html[data-calm] .auth-room {
+    --background: #ffffff;
+    --foreground: #2b2118;
+    --card: #ffffff;
+    --card-foreground: #2b2118;
+    --muted-foreground: rgba(43, 33, 24, 0.78);
+    --border: #5a4630;
+    --input: rgba(43, 33, 24, 0.58);
+    --primary: #5a4630;
+    --primary-foreground: #fbf8f2;
+    --ring: #5a4630;
+    --destructive: #8f3520;
+    --destructive-foreground: #fbf8f2;
+    --destructive-solid: #8f3520;
+    --destructive-solid-hover: #762b1a;
+    --popover: #ffffff;
+    --popover-foreground: #2b2118;
+    --secondary: rgba(43, 33, 24, 0.08);
+    --secondary-foreground: #2b2118;
+    --muted: rgba(43, 33, 24, 0.1);
+    --accent: rgba(43, 33, 24, 0.07);
+    --accent-foreground: #2b2118;
+    --focus: rgba(90, 70, 48, 0.8);
+    --focus-destructive: rgba(143, 53, 32, 0.8);
+}
+
+.calm-room {
+    background-color: var(--background);
+}
+
+.calm-room [data-slot='card'] {
+    border: 1px solid var(--border);
+    box-shadow: none;
+    backdrop-filter: none;
+}
+
+@media (max-width: 520px), (max-height: 600px) {
+    .auth-room {
+        padding-top: 4rem;
+    }
+}
+
 @theme inline {
     --color-background: var(--background);
     --color-foreground: var(--foreground);
@@ -630,7 +672,7 @@
  * The reading room's film grain, over its video rather than baked into it:
  * per-frame noise is what a video encoder can least afford, and a grain laid
  * on top also breaks up any banding the encoder leaves in the dark. One tile
- * of noise, drawn once, moved in a few steps: compositor work only.
+ * of noise, drawn once and left still.
  */
 .room-grain {
     position: absolute;
@@ -639,25 +681,6 @@
     opacity: 0.08;
     mix-blend-mode: overlay;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    animation: room-grain 0.8s steps(5) infinite;
-}
-
-@keyframes room-grain {
-    0% {
-        transform: translate(0, 0);
-    }
-    20% {
-        transform: translate(-3%, 2%);
-    }
-    40% {
-        transform: translate(2%, -3%);
-    }
-    60% {
-        transform: translate(-2%, -1%);
-    }
-    80% {
-        transform: translate(3%, 3%);
-    }
 }
 
 /* The mask's pupils: faintly lit always, as on the logo; brighter when the hand is near. */
@@ -680,10 +703,15 @@
     opacity: 1;
 }
 
+html[data-calm] *,
+html[data-calm] *::before,
+html[data-calm] *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .room-grain {
-        animation: none;
-    }
     .room-eye {
         transition: none;
     }

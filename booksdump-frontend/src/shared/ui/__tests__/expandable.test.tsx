@@ -67,6 +67,11 @@ function endTransition(el: HTMLElement) {
 
 beforeEach(() => {
   setReducedMotion(false)
+  document.documentElement.removeAttribute("data-calm")
+})
+
+afterEach(() => {
+  document.documentElement.removeAttribute("data-calm")
 })
 
 describe("Expandable", () => {
@@ -191,6 +196,24 @@ describe("Expandable", () => {
     render(<Expandable open={false}>полный текст аннотации</Expandable>)
 
     expect(screen.getByText("полный текст аннотации")).toBeInTheDocument()
+  })
+
+  it("skips the transition in calm mode even without a reduced-motion preference", () => {
+    document.documentElement.setAttribute("data-calm", "")
+    const { rerender } = render(
+      <Expandable open={false} data-testid="box">
+        {LONG}
+      </Expandable>,
+    )
+
+    rerender(
+      <Expandable open data-testid="box">
+        {LONG}
+      </Expandable>,
+    )
+
+    expect(screen.getByTestId("box").style.maxHeight).toBe("")
+    expect(screen.getByTestId("box")).toHaveAttribute("data-state", "open")
   })
 
   it("skips the transition when the reader asked for less motion", () => {

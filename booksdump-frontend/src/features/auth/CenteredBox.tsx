@@ -2,7 +2,10 @@ import React from 'react';
 
 import { Card } from '@/shared/ui/card';
 import InterfaceLanguageToggle from '@/shared/layout/InterfaceLanguageToggle';
+import CalmToggle from '@/shared/layout/CalmToggle';
 import { useAuthRoom } from '@/features/auth/room/AuthRoom';
+import { useCalm } from '@/shared/lib/calm';
+import { cn } from '@/shared/lib/utils';
 
 /**
  * CenteredBox is the frame every authentication screen sits in: one card in
@@ -18,10 +21,11 @@ import { useAuthRoom } from '@/features/auth/room/AuthRoom';
  * It is dark whatever theme the reader has chosen, so the frame sets the dark
  * theme on itself and the warmer tokens of `.auth-room` over it. The card is
  * smoked glass: the scene shows through it, blurred, and its text stays
- * readable on whatever drifts behind.
+ * readable on whatever drifts behind. Calm mode replaces that with the light
+ * tokens, a white page and a solid card outline.
  *
  * The frame covers the whole screen above the room's canvas, so it lets the
- * pointer through and only the card and the language toggle take it back:
+ * pointer through and only the card and the corner controls take it back:
  * the golden post flying behind can be caught, and it is worth an invite. The
  * real way to registration is the link on the sign-in card.
  *
@@ -35,19 +39,26 @@ type CenteredBoxProps = React.PropsWithChildren<{
 
 const CenteredBox: React.FC<CenteredBoxProps> = ({ torn = false, children }) => {
     useAuthRoom(torn);
+    const calm = useCalm();
 
     return (
         <div
-            data-theme="dark"
-            className="auth-room pointer-events-none relative flex min-h-dvh items-center justify-center p-4 text-foreground max-[520px]:pb-[20dvh]"
+            data-theme={calm ? 'light' : 'dark'}
+            className={cn(
+                'auth-room pointer-events-none relative flex min-h-dvh items-center justify-center p-4 text-foreground max-[520px]:pb-[20dvh]',
+                calm && 'calm-room',
+            )}
         >
-            {/*
-              Until this existed there was no way to change the interface
-              language before signing in: the header lives behind
-              authentication, so an English browser meant an English login
-              screen and nothing to be done about it.
-            */}
-            <InterfaceLanguageToggle className="pointer-events-auto fixed top-3 right-3 z-10" />
+            <div className="pointer-events-auto absolute top-3 right-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded bg-card p-1">
+                <CalmToggle />
+                {/*
+                  Until this existed there was no way to change the interface
+                  language before signing in: the header lives behind
+                  authentication, so an English browser meant an English login
+                  screen and nothing to be done about it.
+                */}
+                <InterfaceLanguageToggle />
+            </div>
 
             <Card className="pointer-events-auto relative w-full max-w-[400px] gap-0 p-6 shadow-lg backdrop-blur-md backdrop-saturate-[1.1]">
                 {children}

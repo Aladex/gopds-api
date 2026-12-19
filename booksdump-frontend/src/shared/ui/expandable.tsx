@@ -24,7 +24,8 @@ import { cn } from "@/shared/lib/utils"
  *             before the peek height arrives, the panel jumps straight from
  *             `none` to the peek height in a single frame.
  *
- * Readers who asked for less motion get the same states without the transition.
+ * Readers who asked for less motion or chose calm mode get the same states
+ * without the transition.
  *
  * With `measuredPeek` the two heights are the content's own. The content then
  * clamps itself — line-clamp, truncate, a row of fixed height — through the
@@ -82,7 +83,8 @@ function prefersReducedMotion(): boolean {
   return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    (document.documentElement.hasAttribute("data-calm") ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches)
   )
 }
 

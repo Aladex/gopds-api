@@ -20,8 +20,9 @@ const Harness: React.FC<{
     align: 'center' | 'start';
     onActiveChange?: (index: number) => void;
     onSlideClick?: (index: number) => void;
-}> = ({ count, align, onActiveChange, onSlideClick }) => {
-    const { trackRef, active, trackProps } = useSnapCarousel({ count, align, onActiveChange });
+    goBehavior?: ScrollBehavior;
+}> = ({ count, align, onActiveChange, onSlideClick, goBehavior }) => {
+    const { trackRef, active, trackProps, go } = useSnapCarousel({ count, align, onActiveChange });
     return (
         <div
             ref={trackRef}
@@ -39,6 +40,11 @@ const Harness: React.FC<{
                 </div>
             ))}
             <output aria-label="active">{active}</output>
+            {goBehavior && (
+                <button type="button" onClick={() => go(count - 1, goBehavior)}>
+                    go to last
+                </button>
+            )}
         </div>
     );
 };
@@ -64,6 +70,7 @@ const activeIndex = () => Number(screen.getByLabelText('active').textContent);
 
 afterEach(() => {
     vi.useRealTimers();
+    document.documentElement.removeAttribute('data-calm');
 });
 
 describe('useSnapCarousel', () => {
@@ -118,6 +125,29 @@ describe('useSnapCarousel', () => {
         fireEvent.keyDown(track, { key: 'End' });
         expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 5 * PITCH }));
         expect(activeIndex()).toBe(5);
+    });
+
+    test('calm makes even an explicitly smooth go immediate', () => {
+        document.documentElement.setAttribute('data-calm', '');
+        render(<Harness count={6} align="start" goBehavior="smooth" />);
+        const { scrollTo } = layOut();
+
+        fireEvent.click(screen.getByRole('button', { name: 'go to last' }));
+
+        expect(scrollTo).toHaveBeenCalledWith(
+            expect.objectContaining({ left: 5 * PITCH, behavior: 'auto' }),
+        );
+    });
+
+    test('outside calm an explicitly smooth go stays smooth', () => {
+        render(<Harness count={6} align="start" goBehavior="smooth" />);
+        const { scrollTo } = layOut();
+
+        fireEvent.click(screen.getByRole('button', { name: 'go to last' }));
+
+        expect(scrollTo).toHaveBeenCalledWith(
+            expect.objectContaining({ left: 5 * PITCH, behavior: 'smooth' }),
+        );
     });
 
     test('vertical wheel does not move the track', () => {

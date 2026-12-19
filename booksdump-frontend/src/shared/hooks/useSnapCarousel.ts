@@ -123,13 +123,18 @@ export function useSnapCarousel({
         const target = all[index];
         if (!track || !target) return;
         const left = target.offsetLeft - all[0].offsetLeft;
+        const effectiveBehavior = document.documentElement.hasAttribute('data-calm')
+            ? 'auto'
+            : behavior;
         // Only a glide that will actually move the track has a destination to
         // wait for; the far end is as far as the track goes.
         const end = track.scrollWidth - track.clientWidth;
         const reach = end > 0 ? Math.min(left, end) : left;
         heading.current =
-            behavior === 'smooth' && Math.abs(track.scrollLeft - reach) >= 1 ? index : null;
-        track.scrollTo({ left, behavior });
+            effectiveBehavior === 'smooth' && Math.abs(track.scrollLeft - reach) >= 1
+                ? index
+                : null;
+        track.scrollTo({ left, behavior: effectiveBehavior });
     };
 
     const takeOver = () => {

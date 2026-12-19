@@ -79,6 +79,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    document.documentElement.removeAttribute('data-calm');
 });
 
 describe('AuthRoomProvider: one room for every public screen', () => {
@@ -109,6 +110,16 @@ describe('AuthRoomProvider: one room for every public screen', () => {
         expect(first!.getAttribute('src')).toBe('/auth-room/desktop.mp4');
         act(() => vi.advanceTimersByTime(ROOM_GRACE_MS * 3));
         expect(video()).toBe(first);
+        expect(screen.getByText('login')).toBeInTheDocument();
+    });
+
+    it('loads no room, poster or dark layer at all in calm mode', async () => {
+        document.documentElement.setAttribute('data-calm', '');
+        await renderApp('/login');
+
+        expect(document.querySelector('[data-auth-room]')).toBeNull();
+        expect(video()).toBeNull();
+        expect(document.querySelector('img')).toBeNull();
         expect(screen.getByText('login')).toBeInTheDocument();
     });
 

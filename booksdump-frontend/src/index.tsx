@@ -7,7 +7,9 @@ import i18n from '@/app/i18n'; // Adjust the path according to where your i18n c
 import { BrowserRouter as Router } from 'react-router';
 import { AuthProvider } from '@/context/AuthContext';
 import { ThemeProvider } from '@/context/ThemeContext';
+import { initialiseCalm } from '@/shared/lib/calm';
 
+initialiseCalm();
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
 
 // Enable StrictMode in development only.

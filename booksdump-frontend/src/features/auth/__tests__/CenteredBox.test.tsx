@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
@@ -14,6 +17,9 @@ vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 // the test that it is here belongs here, while what it does belongs to its own.
 vi.mock('@/shared/layout/InterfaceLanguageToggle', () => ({
     default: () => <div data-testid="interface-language-toggle" />,
+}));
+vi.mock('@/shared/layout/CalmToggle', () => ({
+    default: () => <div data-testid="calm-toggle" />,
 }));
 
 // The scene needs a GPU. The frame no longer builds it — the room host above
@@ -32,6 +38,11 @@ vi.mock('sonner', () => ({ toast: vi.fn() }));
 beforeEach(() => {
     torn = undefined;
     vi.clearAllMocks();
+    document.documentElement.removeAttribute('data-calm');
+});
+
+afterEach(() => {
+    document.documentElement.removeAttribute('data-calm');
 });
 
 function renderBox(children: React.ReactNode = <p>content</p>) {
@@ -74,6 +85,38 @@ describe('CenteredBox', () => {
         // The header only exists behind authentication, so without this there
         // is no way to change the interface language on the way in.
         expect(screen.getByTestId('interface-language-toggle')).toBeInTheDocument();
+    });
+
+    it('offers the calm switch beside the interface language', () => {
+        renderBox();
+
+        expect(screen.getByTestId('calm-toggle')).toBeInTheDocument();
+        expect(screen.getByTestId('interface-language-toggle')).toBeInTheDocument();
+        const chip = screen.getByTestId('calm-toggle').parentElement;
+        expect(chip).toBe(screen.getByTestId('interface-language-toggle').parentElement);
+        expect(chip).toHaveClass('bg-card');
+    });
+
+    it('leaves the large-screen card padding as the room had it', () => {
+        const { container } = renderBox();
+
+        expect(frame(container).className).not.toMatch(/\bpt-16\b/);
+    });
+
+    it('keeps the reason the language is offered before signing in', () => {
+        const source = readFileSync(resolve(__dirname, '../CenteredBox.tsx'), 'utf8');
+
+        expect(source).toContain('Until this existed there was no way to change the interface');
+        expect(source).toContain('language before signing in');
+    });
+
+    it('uses the light page and outlined card treatment in calm mode', () => {
+        document.documentElement.setAttribute('data-calm', '');
+        const { container } = renderBox();
+
+        expect(frame(container)).toHaveAttribute('data-theme', 'light');
+        expect(frame(container)).toHaveClass('calm-room');
+        expect(container.querySelector('[data-slot="card"]')).toBeInTheDocument();
     });
 
     it('puts the reading room behind every screen in the frame', () => {

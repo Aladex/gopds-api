@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { contrast, parseColour, ratio } from './contrast';
-import { BODY, OUTLINE, block, dark, light, room, root } from './tokens';
+import { BODY, OUTLINE, block, calm, dark, light, room, root } from './tokens';
 
 // The palette is read from index.css itself, so a later tweak to a token is
 // checked against every surface its text is set on, in both themes. Each pair
@@ -81,7 +81,7 @@ function pairs(t: Record<string, string>): Record<string, Pair> {
     };
 }
 
-const themes = { light: pairs(light), dark: pairs(dark) };
+const themes = { light: pairs(light), dark: pairs(dark), calm: pairs(calm) };
 
 describe.each(Object.entries(themes))('the %s palette', (_, table) => {
     it.each(Object.entries(table))('%s clears its WCAG AA ratio', (_, [text, surface, min]) => {
@@ -143,6 +143,16 @@ describe('the sign-in screens', () => {
         expect(ratio(room['--muted-foreground'], ...card)).toBeGreaterThanOrEqual(BODY);
         expect(ratio(room['--destructive'], ...card)).toBeGreaterThanOrEqual(BODY);
         expect(ratio(room['--input'], ...card)).toBeGreaterThanOrEqual(OUTLINE);
+    });
+});
+
+describe('the calm public screens', () => {
+    it('are opaque white with a solid, visible card outline', () => {
+        for (const token of ['--background', '--card', '--popover']) {
+            expect(parseColour(calm[token])).toEqual([255, 255, 255, 1]);
+        }
+        expect(parseColour(calm['--border'])[3]).toBe(1);
+        expect(ratio(calm['--border'], calm['--card'])).toBeGreaterThanOrEqual(OUTLINE);
     });
 });
 

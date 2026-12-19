@@ -21,6 +21,7 @@ export function block(selector: string): Record<string, string> {
 export const light = block(':root');
 export const dark = { ...light, ...block("[data-theme='dark']") };
 export const room = { ...dark, ...block('.auth-room') };
+export const calm = { ...light, ...block('html[data-calm] .auth-room') };
 
 export const BODY = 4.5;
 export const OUTLINE = 3;

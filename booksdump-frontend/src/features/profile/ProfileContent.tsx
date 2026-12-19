@@ -29,6 +29,7 @@ import { useProfileForm } from '@/features/profile/useProfileForm';
 import { OpdsConnection } from '@/features/opds/OpdsInfo';
 import InterfaceLanguageToggle from '@/shared/layout/InterfaceLanguageToggle';
 import ThemeChoice from '@/shared/layout/ThemeChoice';
+import CalmChoice from '@/shared/layout/CalmChoice';
 import KindleSettings, { CardButtonSettings } from '@/features/kindle/KindleSettings';
 import TelegramSettings, {
     telegramBadge,
@@ -376,6 +377,10 @@ const ProfileContent: React.FC<ProfileContentProps> = ({
 
                     <Group title={t('theme')}>
                         <ThemeChoice />
+                    </Group>
+
+                    <Group title={t('animation')}>
+                        <CalmChoice />
                     </Group>
 
                     <Group title={t('profileSection.cardButtons')}>

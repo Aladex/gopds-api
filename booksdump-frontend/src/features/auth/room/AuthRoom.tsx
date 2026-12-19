@@ -13,6 +13,8 @@ import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
+import { useCalm } from '@/shared/lib/calm';
+
 // The recording's player, its Easter eggs and their positions load on their
 // own, a moment after the screen: the room is dark until then, which is what
 // it looks like anyway, and the main bundle does not carry any of it.
@@ -22,8 +24,8 @@ const RoomVideo = lazy(() => import('@/features/auth/room/RoomVideo'));
  * One reading room for every public screen.
  *
  * Sign-in, the forgotten password, registration, the two token links and the
- * error page all stand in the same room — one recording of it, playing on a
- * loop (RoomVideo). It lives here, above the routes, so moving from one screen
+ * error page all stand in the same room — one recording of it, playing once
+ * (RoomVideo). It lives here, above the routes, so moving from one screen
  * to the next keeps the same video playing instead of starting it over; the
  * screens only say that they want it.
  *
@@ -59,6 +61,7 @@ const AuthRoomContext = createContext<RoomRegistry | null>(null);
 export const AuthRoomProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const calm = useCalm();
     // Somebody wants the room: it is on show.
     const [wanted, setWanted] = useState(false);
     // The room exists: wanted, or still inside the grace.
@@ -139,7 +142,7 @@ export const AuthRoomProvider: React.FC<React.PropsWithChildren> = ({ children }
               Before the routes in the markup, so the screens' cards — later
               and positioned too — paint over it without a z-index.
             */}
-            {alive && (
+            {alive && !calm && (
                 <div data-auth-room hidden={!wanted}>
                     {/* The room's darkness, there at once; the video comes over it. */}
                     <div aria-hidden className="pointer-events-none fixed inset-0 bg-[#120e0b]" />
