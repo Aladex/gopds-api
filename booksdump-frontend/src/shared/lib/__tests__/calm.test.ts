@@ -13,6 +13,7 @@ beforeEach(async () => {
 
 afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     document.documentElement.removeAttribute('data-calm');
 });
 
@@ -185,9 +186,12 @@ describe('asynchronous model detection', () => {
                 ),
             },
         });
-        const refusedWrite = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+        // A store of our own: whether the environment's setItem can be spied on
+        // depends on the Node version.
+        const refusedWrite = vi.fn(() => {
             throw new DOMException('denied', 'SecurityError');
         });
+        vi.stubGlobal('localStorage', { getItem: () => null, setItem: refusedWrite });
         initialiseCalm();
         setCalm(false);
         expect(refusedWrite).toHaveBeenCalledWith('calm', 'off');
