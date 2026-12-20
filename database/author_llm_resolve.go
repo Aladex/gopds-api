@@ -289,6 +289,10 @@ func StartAuthorLLMResolveRun(ctx context.Context, db *pg.DB, s *AuthorLLMResolv
 		if fenceErr := evidenceStillCurrent(ctx, tx, s, kind); fenceErr != nil {
 			return fenceErr
 		}
+		reference, refErr := authorLLMStartReference(ctx, tx, s.ConfigVersion, s.Evidence, kind)
+		if refErr != nil {
+			return refErr
+		}
 		if _, liftErr := liftRunBoundPauses(ctx, tx, s.ConfigVersion); liftErr != nil {
 			return liftErr
 		}
@@ -297,7 +301,7 @@ func StartAuthorLLMResolveRun(ctx context.Context, db *pg.DB, s *AuthorLLMResolv
 				reference, created_by_user_id, started_at)
 			VALUES (?6, ?0, 'running', ?1, 'enqueue', ?2::jsonb, ?3::jsonb, ?4::jsonb, ?5, now())
 			RETURNING id`, s.Mode, s.ConfigVersion, string(settings), string(s.Evidence.ExpectedModels),
-			string(s.Evidence.Reference), by, string(kind)); insertErr != nil {
+			string(reference), by, string(kind)); insertErr != nil {
 			return insertErr
 		}
 		if s.Within != nil {

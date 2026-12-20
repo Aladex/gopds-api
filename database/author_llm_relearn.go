@@ -103,6 +103,63 @@ func latestLearnedAuthorLLMRelearn(ctx context.Context, db pg.DBI, runID int64, 
 	return &r, nil
 }
 
+// authorLLMStartReference is the reference a production run starts from: the
+// evidence's, with each participant's latest learned re-learn of the same run
+// kind and configuration after that eval. A row carries only while its model
+// ids all remain the evidence's expected ones; otherwise the slot falls back,
+// never to an older row.
+func authorLLMStartReference(ctx context.Context, tx *pg.Tx, version string, ev *AuthorLLMEvalEvidence,
+	kind models.AuthorLLMRunKind) (json.RawMessage, error) {
+	out := append(json.RawMessage(nil), ev.Reference...)
+	var rows []AuthorLLMRelearnRecord
+	if _, err := tx.QueryContext(ctx, &rows, `
+		SELECT DISTINCT ON (rl.slot) rl.id, rl.slot, rl.status, rl.repeats, rl.reasoning, rl.output_mode,
+			rl.old_reference, rl.new_reference, rl.models, rl.reason, rl.started_at, rl.finished_at
+		FROM author_llm_relearn rl
+		JOIN author_llm_run r ON r.id = rl.run_id
+		JOIN author_llm_run evidence ON evidence.id = ?2::bigint
+		WHERE rl.config_version = ?0::text AND r.kind = ?1::text AND rl.status = ?3::text AND rl.new_reference IS NOT NULL
+			AND rl.finished_at > evidence.finished_at
+		ORDER BY rl.slot, rl.id DESC`, version, string(kind), ev.RunID, authorLLMRelearnLearned); err != nil {
+		return nil, fmt.Errorf("reading the learned references to carry: %w", err)
+	}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	reference := map[string]AuthorLLMFingerprintReference{}
+	if len(out) > 0 && string(out) != jsonNull {
+		if err := json.Unmarshal(out, &reference); err != nil {
+			return nil, fmt.Errorf("reading an eval's reference: %w", err)
+		}
+	}
+	expected := map[string][]string{}
+	if len(ev.ExpectedModels) > 0 && string(ev.ExpectedModels) != jsonNull {
+		if err := json.Unmarshal(ev.ExpectedModels, &expected); err != nil {
+			return nil, fmt.Errorf("reading an eval's model ids: %w", err)
+		}
+	}
+	carried := false
+	for i := range rows {
+		row := &rows[i]
+		accepted := len(row.Models) > 0
+		for _, model := range row.Models {
+			accepted = accepted && slices.Contains(expected[row.Participant], model)
+		}
+		if accepted {
+			reference[row.Participant] = *row.NewReference
+			carried = true
+		}
+	}
+	if !carried {
+		return out, nil
+	}
+	raw, err := json.Marshal(reference)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 // AuthorLLMLearnedReferences is, per participant, the reference its latest
 // learned re-learn in the run replaced the run's own with.
 func AuthorLLMLearnedReferences(ctx context.Context, db pg.DBI, runID int64) (map[string]AuthorLLMFingerprintReference, error) {
